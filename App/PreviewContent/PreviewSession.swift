@@ -1,11 +1,12 @@
 import AirlockCore
 import AirlockDetect
+import AirlockSeal
 import Foundation
 
 /// Preview fixtures: an in-memory session on demo engines with fictional data only.
 @MainActor
 enum PreviewSession {
-    enum Scenario { case empty, seeded, review, rulesOnly, thread, ledger, guess, scrub, proofConfirm, proofVerdict }
+    enum Scenario { case empty, seeded, review, modelReading, rulesOnly, thread, ledger, guess, scrub, proofConfirm, proofVerdict }
 
     static let vault = [
         VaultEntry(id: "v-me", canonical: "Maya Chen", aliases: ["Maya"], category: .person, roleHint: "me", isUser: true),
@@ -23,6 +24,18 @@ enum PreviewSession {
             await session.saveVault(vault)
             switch scenario {
             case .review, .rulesOnly: await session.startReview(AirlockSession.sample, task: .reply)
+            case .modelReading:
+                // The rules-only draft Review shows while the on-device model is still reading (FX-02).
+                let pipeline = SealPipeline(
+                    phone: session.services.engines.phone, patterns: session.services.patterns, vault: vault,
+                    prompts: session.services.prompts, settings: SealSettings(config: session.services.config))
+                let box = DraftBox()
+                _ = await pipeline.runStaged(RawText(AirlockSession.sample, source: .paste)) { p in
+                    if case .rulesDraft(let draft) = p { box.set(draft) }
+                }
+                var state = ReviewState(raw: AirlockSession.sample, task: .reply, threadID: nil, progress: .detecting(section: 1, of: 2), startedAt: Date().addingTimeInterval(-7))
+                state.result = box.value
+                session.showReviewForPreview(state)
             case .thread, .ledger:
                 await session.startReview(AirlockSession.sample, task: .reply)
                 await session.send()
@@ -46,4 +59,12 @@ enum PreviewSession {
         }
         return session
     }
+}
+
+/// Holds the rules-only draft captured from the progress callback (previews only).
+private final class DraftBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var draft: SealResult?
+    func set(_ r: SealResult) { lock.withLock { draft = r } }
+    var value: SealResult? { lock.withLock { draft } }
 }

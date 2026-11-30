@@ -71,14 +71,41 @@ public enum ReviewReason: Sendable, Hashable {
 }
 
 /// Progress for the inline "Reading on your iPhone · section 2 of 3" line.
+///
+/// Equality and hashing of `rulesDraft` look at its draft text only (a `SealResult` is not `Hashable`).
 public enum SealProgress: Sendable, Hashable {
     /// FX-02: Vault and rule hits, before any model call (local only).
     case rulesReady(RulesPreview)
+    /// FX-02, staged runs only (`runStaged`): a full draft from the Vault and the rules alone, so Review can open while
+    /// the on-device model reads. Its `modelPending` is true: it is never sendable and is replaced by the real result.
+    /// Callers that ignore this case are unaffected.
+    case rulesDraft(SealResult)
     case detecting(section: Int, of: Int)
     case generalising
     /// "Checking what someone could still guess…"
     case checkingRisks
     case done
+
+    public static func == (a: SealProgress, b: SealProgress) -> Bool {
+        switch (a, b) {
+        case (.rulesReady(let x), .rulesReady(let y)): x == y
+        case (.rulesDraft(let x), .rulesDraft(let y)): x.draft.text == y.draft.text && x.modelPending == y.modelPending
+        case (.detecting(let x, let n), .detecting(let y, let m)): x == y && n == m
+        case (.generalising, .generalising), (.checkingRisks, .checkingRisks), (.done, .done): true
+        default: false
+        }
+    }
+
+    public func hash(into h: inout Hasher) {
+        switch self {
+        case .rulesReady(let x): h.combine(0); h.combine(x)
+        case .rulesDraft(let x): h.combine(1); h.combine(x.draft.text)
+        case .detecting(let x, let n): h.combine(2); h.combine(x); h.combine(n)
+        case .generalising: h.combine(3)
+        case .checkingRisks: h.combine(4)
+        case .done: h.combine(5)
+        }
+    }
 }
 
 /// Everything Review needs.
@@ -103,6 +130,9 @@ public struct SealResult: Sendable {
     public let candidates: [Candidate]
     /// Staged mode: the red-team check is still running; sending must wait (FX-02).
     public var redTeamPending = false
+    /// FX-02: a draft from the Vault and rules alone, shown while the on-device model is still reading. Never sendable
+    /// (the session refuses send, copy, toggles and "Protect this"); replaced by the full result when it arrives.
+    public var modelPending = false
 
     /// Risks still shown as pending cards.
     public var pendingRisks: [Risk] {
@@ -170,6 +200,23 @@ public actor SealPipeline {
         let rulesDone = clock.now
         timings.rules = rulesDone - start
         progress(.rulesReady(RulesPreview(text: text, candidates: candidates)))
+        if staged {
+            // Open Review now with what the Vault and the rules found. The person can read it while the model works; nothing
+            // can be sent or edited until the full result replaces it (`modelPending`). Rules only, so no model call here.
+            let ruleCandidates = candidates + Mentions.expandNames(in: text, candidates: candidates, existing: existing)
+            let ruleMerge = Merger.merge(ruleCandidates, in: text, existing: existing, vault: vault)
+            let rulePolicy = PolicyEngine(dial: settings.dial, settings: settings.policy)
+            let ruleDraft = Sealer(policy: rulePolicy, patterns: patterns, today: settings.today).draft(
+                normalised, merge: ruleMerge, overrides: overrides, rewrites: [:])
+            var early = timings
+            early.total = rulesDone - start
+            progress(
+                .rulesDraft(
+                    SealResult(
+                        normalised: normalised, merge: ruleMerge, draft: ruleDraft, reasons: [], requiresReview: true,
+                        detection: LLMDetectionReport(), rewrites: [:], sealDuration: early.total, timings: early, risks: [],
+                        acceptedRisks: [], redTeamUnavailable: false, candidates: ruleCandidates, modelPending: true)))
+        }
         let detector = LLMDetector(
             engine: meter, prompts: prompts, budgetTokens: settings.chunkTokens, promptID: settings.detectPromptID, masks: candidates)
         let report = await detector.detect(in: text) { section, total in progress(.detecting(section: section, of: total)) }
@@ -294,7 +341,8 @@ public actor SealPipeline {
             normalised: r.normalised, merge: r.merge, draft: r.draft, reasons: reasons, requiresReview: requiresReview(reasons, mode: mode),
             detection: r.detection, rewrites: r.rewrites, sealDuration: r.sealDuration, timings: r.timings, risks: r.risks,
             acceptedRisks: r.acceptedRisks,
-            redTeamUnavailable: r.redTeamUnavailable, candidates: r.candidates, redTeamPending: r.redTeamPending)
+            redTeamUnavailable: r.redTeamUnavailable, candidates: r.candidates, redTeamPending: r.redTeamPending,
+            modelPending: r.modelPending)
     }
 
     /// "Protect this": the user marks a phrase the detectors missed (essential when the on-device model is
@@ -327,7 +375,7 @@ public actor SealPipeline {
             normalised: result.normalised, merge: merge, draft: result.draft, reasons: result.reasons, requiresReview: result.requiresReview,
             detection: result.detection, rewrites: result.rewrites, sealDuration: result.sealDuration, timings: result.timings,
             risks: result.risks, acceptedRisks: result.acceptedRisks, redTeamUnavailable: result.redTeamUnavailable, candidates: candidates,
-            redTeamPending: result.redTeamPending)
+            redTeamPending: result.redTeamPending, modelPending: result.modelPending)
         return (reseal(remerged, overrides: next, acceptedRisks: acceptedRisks), next)
     }
 
@@ -341,7 +389,7 @@ public actor SealPipeline {
             normalised: full.normalised, merge: current.merge, draft: full.draft, reasons: full.reasons, requiresReview: full.requiresReview,
             detection: full.detection, rewrites: full.rewrites, sealDuration: full.sealDuration, timings: full.timings, risks: full.risks,
             acceptedRisks: full.acceptedRisks, redTeamUnavailable: full.redTeamUnavailable, candidates: current.candidates,
-            redTeamPending: full.redTeamPending)
+            redTeamPending: full.redTeamPending, modelPending: full.modelPending)
         return reseal(merged, overrides: overrides, acceptedRisks: acceptedRisks)
     }
 
@@ -359,7 +407,7 @@ public actor SealPipeline {
                 detection: result.detection, rewrites: result.rewrites, sealDuration: result.sealDuration, timings: result.timings,
                 risks: result.risks,
                 acceptedRisks: accepted, redTeamUnavailable: result.redTeamUnavailable, candidates: result.candidates,
-                redTeamPending: result.redTeamPending),
+                redTeamPending: result.redTeamPending, modelPending: result.modelPending),
             mode: policy.reviewMode)
     }
 
