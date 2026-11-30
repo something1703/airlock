@@ -590,6 +590,8 @@ export class AirlockSession {
     t.turns.forEach((turn, i) => {
       const answer = t.turns[i + 1];
       if (turn.kind !== "user" || !turn.sealed || answer?.kind !== "assistant" || !answer.outcome?.receipt) return;
+      // A reply in which Gemini wrote a real detail it guessed is not backed up (PR-14): only placeholder text syncs.
+      if (answer.outcome.fidelity.guessedEntities.length > 0) return;
       const o = answer.outcome;
       const r = o.receipt!;
       const at = Date.parse(r.createdAt) || Date.now();
