@@ -233,6 +233,36 @@ func runPipeline(
         #expect(Sealer.rewriteRole("a coworker") == "a coworker")
     }
 
+    /// Live re-check: a replacement after an article drops its own article.
+    @Test func afterArticleDropsDoubledArticle() {
+        #expect(Sealer.afterArticle("I work at the Jewel-Osco", start: 14, "an organisation") == "organisation")
+        #expect(Sealer.afterArticle("I work at the Jewel-Osco", start: 14, "the area") == "area")
+        #expect(Sealer.afterArticle("Visit My Place", start: 9, "a certain place") == "certain place")
+        #expect(Sealer.afterArticle("I work at Jewel-Osco", start: 10, "an organisation") == "an organisation")
+        #expect(Sealer.afterArticle("It was bathe Jewel", start: 13, "a thing") == "a thing", "the word before must be a whole word")
+        #expect(Sealer.afterArticle("the Jewel", start: 4, "a thing") == "thing", "start of text counts")
+        #expect(Sealer.afterArticle("the Jewel", start: 4, "something") == "something")
+    }
+
+    /// Live re-check: the model never rewrites a place, and a rewrite must be short, unpunctuated and not newly capitalised.
+    @Test func modelRewritesAreUsedOnlyWhenTheyFit() {
+        let raw = "I live in Southport and work at Jewel-Osco."
+        func candidate(_ s: String, _ c: PrivacyCategory) -> Candidate {
+            let r = (raw as NSString).range(of: s)
+            return Candidate(span: TextSpan(r), text: s, category: c, detector: .llm, confidence: .high)
+        }
+        let n = Normaliser.normalise(raw)
+        let merge = Merger.merge([candidate("Southport", .location), candidate("Jewel-Osco", .org)], in: n.text, existing: EntityMap(), vault: [])
+        let sealer = Sealer(policy: PolicyEngine(dial: .balanced), patterns: fixturePatterns, today: Date())
+        let ids = Dictionary(uniqueKeysWithValues: merge.entities.sorted.map { ($0.canonical, $0.id) })
+        func seal(_ place: String, _ org: String) -> String {
+            sealer.draft(n, merge: merge, rewrites: [ids["Southport"]!: place, ids["Jewel-Osco"]!: org]).text
+        }
+        #expect(seal("a local business on a main street", "a grocery store") == "I live in a certain place and work at a grocery store.")
+        #expect(seal("a town", "A grocery store.") == "I live in a certain place and work at an organisation.", "punctuation and capital fall back")
+        #expect(seal("a town", "a big chain of grocery stores in the area") == "I live in a certain place and work at an organisation.", "over 6 words")
+    }
+
     @Test func leakyRoleHintFallsBack() {
         let raw = "Lena Okafor emailed."
         let llm = [
