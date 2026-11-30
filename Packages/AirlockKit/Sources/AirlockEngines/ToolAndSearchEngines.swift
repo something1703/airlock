@@ -128,13 +128,16 @@ struct FirebaseSearchEngine: SearchGroundedEngine {
                 do { return try await model.generateContent(turn) } catch { throw ErrorMapper.map(error) }
             }
             let grounding = response.candidates.first?.groundingMetadata
-            let sources = (grounding?.groundingChunks ?? []).compactMap { chunk -> GroundingSource? in
+            let sources = (grounding?.groundingChunks ?? []).enumerated().compactMap { i, chunk -> GroundingSource? in
                 guard let uri = chunk.web?.uri else { return nil }
-                return GroundingSource(title: chunk.web?.title, uri: uri)
+                return GroundingSource(title: chunk.web?.title, uri: uri, chunkIndex: i)
+            }
+            let supports = (grounding?.groundingSupports ?? []).map {
+                GroundingSupport(text: $0.segment.text, chunkIndices: $0.groundingChunkIndices)
             }
             return GroundedResult(
                 result: EngineResult(text: response.text ?? "", modelVersion: response.modelVersion, latency: clock.now - start),
-                sources: sources, searchQueries: grounding?.webSearchQueries ?? [],
+                sources: sources, supports: supports, searchQueries: grounding?.webSearchQueries ?? [],
                 searchEntryPointHTML: grounding?.searchEntryPoint?.renderedContent)
         } catch {
             throw error

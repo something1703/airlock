@@ -203,13 +203,27 @@ public protocol ToolCapableEngine: Sendable {
     ) async throws(EngineError) -> EngineResult
 }
 
-/// A web source used by Google Search grounding.
+/// A web source used by Google Search grounding (`groundingMetadata.groundingChunks[i].web`).
 public struct GroundingSource: Sendable, Hashable {
     public let title: String?
     public let uri: String
-    public init(title: String?, uri: String) {
+    /// Index into the response's grounding chunks (what `GroundingSupport.chunkIndices` refer to).
+    public let chunkIndex: Int
+    public init(title: String?, uri: String, chunkIndex: Int = 0) {
         self.title = title
         self.uri = uri
+        self.chunkIndex = chunkIndex
+    }
+}
+
+/// A piece of the answer text and the chunks that support it (`groundingMetadata.groundingSupports`).
+/// The SDK's segment offsets are UTF-8 bytes, so Airlock matches the segment's text instead.
+public struct GroundingSupport: Sendable, Hashable {
+    public let text: String
+    public let chunkIndices: [Int]
+    public init(text: String, chunkIndices: [Int]) {
+        self.text = text
+        self.chunkIndices = chunkIndices
     }
 }
 
@@ -217,13 +231,19 @@ public struct GroundingSource: Sendable, Hashable {
 public struct GroundedResult: Sendable, Hashable {
     public let result: EngineResult
     public let sources: [GroundingSource]
+    /// Which parts of the answer each source supports (inline citations).
+    public let supports: [GroundingSupport]
     public let searchQueries: [String]
     /// Google's rendered search-suggestion chip HTML — must be displayed as provided.
     public let searchEntryPointHTML: String?
 
-    public init(result: EngineResult, sources: [GroundingSource], searchQueries: [String], searchEntryPointHTML: String?) {
+    public init(
+        result: EngineResult, sources: [GroundingSource], supports: [GroundingSupport] = [], searchQueries: [String],
+        searchEntryPointHTML: String?
+    ) {
         self.result = result
         self.sources = sources
+        self.supports = supports
         self.searchQueries = searchQueries
         self.searchEntryPointHTML = searchEntryPointHTML
     }

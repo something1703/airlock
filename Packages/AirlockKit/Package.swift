@@ -20,6 +20,7 @@ let package = Package(
         .library(name: "AirlockEngines", targets: ["AirlockEngines"]),
         .library(name: "AirlockRoute", targets: ["AirlockRoute"]),
         .library(name: "AirlockStore", targets: ["AirlockStore"]),
+        .library(name: "AirlockProof", targets: ["AirlockProof"]),
     ],
     dependencies: [
         .package(url: "https://github.com/firebase/firebase-ios-sdk", exact: "12.19.0")
@@ -48,8 +49,15 @@ let package = Package(
         .target(name: "AirlockRoute", dependencies: ["AirlockCore", "AirlockRestore", "AirlockPrompts", "AirlockLedger"]),
         // Human review required (CODEOWNERS). The only module allowed to construct SealedText.
         .target(name: "AirlockSeal", dependencies: ["AirlockCore", "AirlockDetect", "AirlockRestore", "AirlockPrompts"]),
+        // Proof mode ("Is this a scam?"): on-device red flags, sealed claims, the grounded check. No Firebase.
+        .target(
+            name: "AirlockProof",
+            dependencies: ["AirlockCore", "AirlockDetect", "AirlockSeal", "AirlockRestore", "AirlockPrompts", "AirlockLedger"]),
 
         .testTarget(name: "AirlockCoreTests", dependencies: ["AirlockCore"]),
+        .testTarget(
+            name: "AirlockProofTests",
+            dependencies: ["AirlockProof", "AirlockCore", "AirlockDetect", "AirlockSeal", "AirlockPrompts", "AirlockLedger", "AirlockEngineMocks"]),
         .testTarget(name: "AirlockDetectTests", dependencies: ["AirlockDetect", "AirlockCore", "AirlockPrompts", "AirlockEngineMocks"]),
         .testTarget(
             name: "AirlockRouteTests",
