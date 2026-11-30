@@ -40,6 +40,7 @@ struct LedgerView: View {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
                         ReceiptRow(
                             receipt: r, order: rows.count - 1 - i, run: session.chainRun, chain: session.chain,
+                            repeated: session.receipts.contains { $0.seq < r.seq && $0.outboundSha256 == r.outboundSha256 },
                             focusRun: session.focusedReceiptID == r.id ? session.receiptFocusRun : 0
                         )
                         .id(r.id)
@@ -137,9 +138,12 @@ struct ReceiptRow: View {
     let order: Int
     let run: Int
     let chain: ChainVerification?
+    /// The same sealed text as an earlier receipt, sent again to ask what Gemini could guess (UX-14).
+    var repeated = false
     /// Non-zero when ⌘R or "See receipt" asked for this receipt: it opens.
     var focusRun = 0
     @State private var open = false
+    @State private var showChecks = false
     @State private var lit = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -164,7 +168,7 @@ struct ReceiptRow: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Icon(onDevice ? .device : .cloud, size: 14)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(modelName) · \(receipt.outboundChars) characters").foregroundStyle(Palette.text)
+                            Text(verbatim: "\(modelName) · \(what)").foregroundStyle(Palette.text)
                             Text(verbatim: date).font(.footnote).foregroundStyle(Palette.text2)
                         }
                         .multilineTextAlignment(.leading)
@@ -181,7 +185,7 @@ struct ReceiptRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel(
                 Text(
-                    "Receipt \(receipt.seq), \(modelName), \(receipt.outboundChars) characters, \(date). \(receipt.gate.passed ? String(localized: "Gate passed") : String(localized: "Gate bypassed"))"
+                    "Receipt \(receipt.seq), \(modelName), \(what), \(date). \(receipt.gate.passed ? String(localized: "Gate passed") : String(localized: "Gate bypassed"))"
                 )
             )
             .accessibilityValue(Text(open ? "Expanded" : "Collapsed"))
@@ -199,6 +203,15 @@ struct ReceiptRow: View {
 
     private var modelName: String {
         onDevice ? Pieces.prettyModel(receipt.modelVersion) : "Gemini \(Pieces.prettyModel(receipt.modelVersion))"
+    }
+
+    /// What this receipt was for: its size, or that it repeats an earlier request.
+    private var what: String {
+        repeated ? String(localized: "asked again: what could Gemini guess") : String(localized: "\(receipt.outboundChars) characters")
+    }
+
+    private func seconds(_ key: String) -> String {
+        (Double(receipt.latencyMs[key] ?? 0) / 1000).formatted(.number.precision(.fractionLength(1)))
     }
 
     private var date: String {
@@ -230,9 +243,20 @@ struct ReceiptRow: View {
             }
             .font(.airlockMono).foregroundStyle(Palette.text2).textSelection(.enabled)
             Text(
-                "Checks passed: \(receipt.gate.checks.joined(separator: " ")) · Seal \(receipt.latencyMs["seal"] ?? 0) ms · Network \(receipt.latencyMs["network"] ?? 0) ms"
+                receipt.gate.passed
+                    ? "Final check passed (\(receipt.gate.checks.count) of 7) · sealed in \(seconds("seal")) s · answered in \(seconds("network")) s"
+                    : "Final check was skipped (debug build) · sealed in \(seconds("seal")) s · answered in \(seconds("network")) s"
             )
-            .font(.footnote).foregroundStyle(Palette.text2)
+            .font(.footnote).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true)
+            DisclosureGroup(isExpanded: $showChecks) {
+                Text(verbatim: "checks \(receipt.gate.checks.joined(separator: " "))")
+                    .font(.airlockMono).foregroundStyle(Palette.text2).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(Text("Check codes: \(receipt.gate.checks.joined(separator: ", "))"))
+            } label: {
+                Text("Details").font(.footnote).foregroundStyle(Palette.text2)
+            }
+            .tint(Palette.text2)
         }
         .card(padding: 14, tint: Palette.bg)
         .padding(.bottom, 10)

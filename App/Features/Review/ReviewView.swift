@@ -8,6 +8,7 @@ struct ReviewView: View {
     let session: AirlockSession
     @State private var showRaw = false
     @State private var sending = false
+    @State private var showDetails = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
         @Environment(\.horizontalSizeClass) private var sizeClass
@@ -31,6 +32,8 @@ struct ReviewView: View {
         .navigationTitle(Text("Review"))
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            // The pinned action bar takes the tab bar's place, so nothing floats over Send (UX-14).
+            .toolbarVisibility(.hidden, for: .tabBar)
         #endif
         .sensoryFeedback(.error, trigger: session.blockCount)
         .onChange(of: session.sealRequest) { _, _ in
@@ -51,105 +54,177 @@ struct ReviewView: View {
     @ViewBuilder
     private func content(_ review: ReviewState, _ result: SealResult) -> some View {
         let entities = result.draft.entities.sorted.filter { e in result.merge.mentions.contains { $0.entityID == e.id } }
-        let sealedCount = entities.filter { $0.action != .keep }.count
-        let keptCount = entities.count - sealedCount
+        let sealed = entities.filter { $0.action != .keep }
+        let replaced = sealed.filter { if case .generalise = $0.action { false } else { true } }.count
+        let keptCount = entities.count - sealed.count
         let generalised = result.draft.replacements.filter { $0.kind == .generalised || $0.kind == .bucketed || $0.kind == .redteam }.count
         let risks = session.pendingRisks
-        ScrollViewReader { proxy in
-            ScreenScroll {
-                ScreenHeader(
-                    title: String(localized: "Check before sending"),
-                    subtitle: String(localized: "This is exactly what will leave your device. Tap a protected detail to send it as written instead."))
-                if !sideBySide {
-                    Segmented(
-                        options: [
-                            .init(value: false, title: String(localized: "Leaves your device"), glyph: .shield),
-                            .init(value: true, title: String(localized: "You wrote"), glyph: .eye),
-                        ], selection: $showRaw, accessibilityTitle: String(localized: "Show"))
+        let applied = session.appliedRisks
+        ScreenScroll {
+            ScreenHeader(
+                title: String(localized: "Check before sending"),
+                subtitle: String(localized: "This is exactly what will leave your device. Tap a protected detail to send it as written instead."))
+            if !sideBySide {
+                Segmented(
+                    options: [
+                        .init(value: false, title: String(localized: "Leaves your device"), glyph: .shield),
+                        .init(value: true, title: String(localized: "You wrote"), glyph: .eye),
+                    ], selection: $showRaw, accessibilityTitle: String(localized: "Show"))
+            }
+            ForEach(Array(result.reasons.enumerated()), id: \.offset) { _, reason in
+                if let text = reasonText(reason, pending: risks.count) {
+                    Banner(tone: reason.isSevere ? .risk : .warn, title: text)
                 }
-                ForEach(Array(result.reasons.enumerated()), id: \.offset) { _, reason in
-                    if let text = reasonText(reason, pending: risks.count) {
-                        Banner(tone: reason.isSevere ? .risk : .warn, title: text)
-                    }
-                }
-                if let blocked = review.blocked {
-                    Banner(
-                        tone: .risk, title: String(localized: "Airlock stopped this before it left"),
-                        message: String(
-                            localized:
-                                "The final check found \(Self.list(Set(blocked.map(\.check)).sorted { $0.rawValue < $1.rawValue }.map(\.blockedWords))) still in the text. Protect it above, or edit your message."
-                        ))
-                }
-                if sideBySide {
-                    HStack(alignment: .top, spacing: 16) {
-                        sealedCard(result, sealed: sealedCount, generalised: generalised, kept: keptCount)
-                        rawCard(result)
-                    }
-                } else if showRaw {
+            }
+            if let blocked = review.blocked {
+                Banner(
+                    tone: .risk, title: String(localized: "Airlock stopped this before it left"),
+                    message: String(
+                        localized:
+                            "The final check found \(Self.list(Set(blocked.map(\.check)).sorted { $0.rawValue < $1.rawValue }.map(\.blockedWords))) still in the text. Protect it above, or edit your message."
+                    ))
+            }
+            if sideBySide {
+                HStack(alignment: .top, spacing: 16) {
+                    sealedCard(result, replaced: replaced, generalised: generalised, kept: keptCount)
                     rawCard(result)
-                } else {
-                    sealedCard(result, sealed: sealedCount, generalised: generalised, kept: keptCount)
                 }
-                if session.redTeamPending {
-                    HStack(spacing: 12) {
-                        ProgressView()
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Checking what someone could still guess…").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
-                            Text("Still on your device. You can review and change details meanwhile; sending unlocks when the check is done.")
-                                .font(.footnote).foregroundStyle(Palette.text2)
-                        }
-                    }
-                    .card()
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.updatesFrequently)
-                }
-                if !risks.isEmpty {
-                    Text("What someone could still guess").font(.title3.weight(.semibold)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
-                    ForEach(Array(risks.enumerated()), id: \.element.id) { i, r in
-                        RiskCard(risk: r, entities: result.draft.entities, index: i) {
-                            Task { await session.acceptRisk(r) }
-                        } keep: {
-                            session.dismissRisk(r)
-                        }
-                    }
-                }
-                if !entities.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Details").font(.headline).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
-                        ForEach(entities) { e in
-                            EntityRow(entity: e) { Task { await session.toggleEntity(e.id) } }
-                        }
-                    }
-                    .card()
-                    .enter(2)
-                }
-                TaskPills(selection: Binding(get: { review.task }, set: { session.setReviewTask($0) }))
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { sendButtons }
-                    VStack(alignment: .leading, spacing: 10) { sendButtons }
-                }
-                Text("Gemini sees only the sealed version. Real names come back on your device.").font(.footnote).foregroundStyle(Palette.text2)
-                    .id("actions")
+            } else if showRaw {
+                rawCard(result)
+            } else {
+                sealedCard(result, replaced: replaced, generalised: generalised, kept: keptCount)
             }
-            .task {
-                // Demo screenshots of Scrub & copy start at the buttons.
-                guard session.revealReviewActions else { return }
-                try? await Task.sleep(for: .milliseconds(900))
-                proxy.scrollTo("actions", anchor: .bottom)
+            if session.redTeamPending {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Checking what someone could still guess…").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+                        Text("Still on your device. You can review and change details meanwhile; sending unlocks when the check is done.")
+                            .font(.footnote).foregroundStyle(Palette.text2)
+                    }
+                }
+                .card()
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.updatesFrequently)
             }
+            if !applied.isEmpty {
+                AppliedChanges(risks: applied, entities: result.draft.entities) { r in Task { await session.undoRisk(r) } }
+            }
+            if !risks.isEmpty {
+                Text("What someone could still guess").font(.title3.weight(.semibold)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+                ForEach(Array(risks.enumerated()), id: \.element.id) { i, r in
+                    RiskCard(risk: r, entities: result.draft.entities, index: i) {
+                        Task { await session.acceptRisk(r) }
+                    } keep: {
+                        session.dismissRisk(r)
+                    }
+                }
+            }
+            ProtectBar { phrase, category in await session.protect(phrase, as: category) }
+            if !entities.isEmpty { detailsCard(entities) }
+            Text("Gemini sees only the sealed version. Real names come back on your device.").font(.footnote).foregroundStyle(Palette.text2)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { actionBar(review) }
     }
 
-    @ViewBuilder private var sendButtons: some View {
+    /// The details list, collapsed behind "N details found · Show and change".
+    private func detailsCard(_ entities: [Entity]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(Motion.animation(Motion.easeOut(Motion.med), reduce: reduceMotion)) { showDetails.toggle() }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(entities.count == 1 ? String(localized: "1 detail found") : String(localized: "\(entities.count) details found"))
+                        .font(.headline).foregroundStyle(Palette.text)
+                    Spacer(minLength: 8)
+                    Text(showDetails ? "Hide" : "Show and change").font(.footnote).foregroundStyle(Palette.text2)
+                    Icon(.chevron, size: 14).foregroundStyle(Palette.text2).rotationEffect(.degrees(showDetails ? 90 : 0))
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(Text(showDetails ? "Expanded" : "Collapsed"))
+            .accessibilityHint(Text("Shows every detail with a switch to protect it or send it as written"))
+            if showDetails {
+                ForEach(entities) { e in
+                    EntityRow(entity: e) { Task { await session.toggleEntity(e.id) } }
+                }
+            }
+        }
+        .card()
+        .enter(2)
+    }
+
+    /// Task chips and Send / Copy / Cancel, pinned to the bottom of the screen.
+    private func actionBar(_ review: ReviewState) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if session.isRulesOnly {
+                Toggle(isOn: Binding(get: { review.acknowledged }, set: { session.setAcknowledged($0) })) {
+                    Text("I've read this and it's safe to send. The on-device model wasn't available, so names may not be hidden.")
+                }
+                .toggleStyle(AcknowledgeStyle())
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(TaskOption.allCases, id: \.self) { t in
+                        PillButton(title: t.title, selected: review.task == t) { session.setReviewTask(t) }
+                    }
+                }
+                .padding(.horizontal, Metrics.gutter)
+            }
+            .padding(.horizontal, -Metrics.gutter)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text("What do you want?"))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    sendButton
+                    copyButton
+                    cancelButton
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    sendButton
+                    HStack(spacing: 10) {
+                        copyButton
+                        cancelButton
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: Metrics.readableWidth, alignment: .leading)
+        .padding(.horizontal, Metrics.gutter)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider().overlay(Palette.stroke) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("Send"))
+    }
+
+    private var locked: Bool { sending || session.redTeamPending || session.needsAcknowledgement }
+
+    private var sendButton: some View {
         Button {
             Task { await sealAndSend() }
         } label: {
-            IconLabel(title: "Seal & send", glyph: .shield)
+            if session.redTeamPending {
+                IconLabel(title: "Finishing the check…", glyph: .shield)
+            } else {
+                IconLabel(title: "Seal & send", glyph: .shield)
+            }
         }
         .buttonStyle(.primary)
-        .disabled(sending || session.redTeamPending)
+        .disabled(locked)
         .touchKeyboardShortcut(.return, modifiers: .command)
-        .accessibilityHint(Text("Runs the final check and sends only the sealed version"))
+        .accessibilityHint(
+            Text(
+                session.needsAcknowledgement
+                    ? "Tick the box above first to confirm you have read the text"
+                    : "Runs the final check and sends only the sealed version"))
+    }
+
+    @ViewBuilder private var copyButton: some View {
         if session.review?.threadID == nil {
             Button {
                 Task { await session.copySealedVersion() }
@@ -157,10 +232,13 @@ struct ReviewView: View {
                 IconLabel(title: "Copy sealed version", glyph: .copy)
             }
             .buttonStyle(.secondary)
-            .disabled(sending || session.redTeamPending)
+            .disabled(locked)
             .touchKeyboardShortcut("c", modifiers: [.command, .shift])
             .accessibilityHint(Text("Copies the sealed text to use with any other AI or person. Airlock sends nothing."))
         }
+    }
+
+    private var cancelButton: some View {
         Button("Cancel") { session.cancelReview() }.buttonStyle(.ghost)
     }
 
@@ -176,12 +254,12 @@ struct ReviewView: View {
         sending = false
     }
 
-    private func sealedCard(_ result: SealResult, sealed: Int, generalised: Int, kept: Int) -> some View {
+    private func sealedCard(_ result: SealResult, replaced: Int, generalised: Int, kept: Int) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             if sideBySide { CardLabel(glyph: .shield, title: String(localized: "Leaves your device")) }
             InlineText(pieces: Pieces.draft(result.draft, tappable: true), onChip: { id in Task { await session.toggleEntity(id) } }, popChips: true)
             FlowLayout(spacing: 14, lineSpacing: 6) {
-                CountLabel(value: sealed, label: String(localized: "protected"))
+                CountLabel(value: replaced, label: String(localized: "replaced"))
                 CountLabel(value: generalised, label: String(localized: "made less specific"))
                 CountLabel(value: kept, label: String(localized: "sent as written"))
                 HStack(spacing: 4) {
@@ -194,7 +272,7 @@ struct ReviewView: View {
         }
         .card()
         .enter()
-        .sensoryFeedback(.selection, trigger: sealed)
+        .sensoryFeedback(.selection, trigger: replaced + generalised)
     }
 
     private func rawCard(_ result: SealResult) -> some View {
@@ -221,7 +299,12 @@ struct ReviewView: View {
         case .lowConfidence: String(localized: "Some details might be private (amber dot). Decide whether to protect them.")
         case .ambiguous: String(localized: "Some words could be a name or an ordinary word. Please check.")
         case .secretsFound: String(localized: "This contains a code or password. It has been removed. Never share these.")
-        case .risks: pending == 0 ? nil : pending == 1 ? String(localized: "Someone could still guess one thing about you. See below.") : String(localized: "Someone could still guess \(pending) things about you. See below.")
+        case .risks:
+            pending == 0
+                ? nil
+                : pending == 1
+                    ? String(localized: "One thing in this message could still point to you. See the suggestions below.")
+                    : String(localized: "\(pending) things in this message could still point to you. See the suggestions below.")
         case .redTeamUnavailable: String(localized: "Airlock couldn't check what someone could still guess. Read the sealed text carefully.")
         }
     }
@@ -304,6 +387,136 @@ struct EntityRow: View {
         if entity.vaultEntryID != nil { parts.append(String(localized: "from your Vault")) }
         if entity.confidence < .high { parts.append(String(localized: "possibly private")) }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// "I've read this and it's safe to send": a tick box with its sentence, as one accessible switch.
+private struct AcknowledgeStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6).fill(configuration.isOn ? Palette.seal : Palette.raised)
+                    RoundedRectangle(cornerRadius: 6).strokeBorder(configuration.isOn ? Palette.seal : Palette.text2, lineWidth: 1.5)
+                    if configuration.isOn { Icon(.check, size: 14).foregroundStyle(Palette.onSeal) }
+                }
+                .frame(width: 22, height: 22)
+                configuration.label.font(.subheadline).foregroundStyle(Palette.text).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(Palette.riskTint, in: RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Metrics.controlRadius, style: .continuous).strokeBorder(Palette.risk))
+            .contentShape(RoundedRectangle(cornerRadius: Metrics.controlRadius))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(Text(configuration.isOn ? "Ticked" : "Not ticked"))
+    }
+}
+
+/// "Airlock made N changes to hide more": each rewrite applied by default, with the old wording and Undo (FX-07).
+struct AppliedChanges: View {
+    let risks: [Risk]
+    let entities: EntityMap
+    let undo: (Risk) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(risks.count == 1 ? String(localized: "Airlock made one change to hide more") : String(localized: "Airlock made \(risks.count) changes to hide more"))
+                .font(.headline).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+            Text("Each of these could have pointed to you. Undo any you'd rather send as written.")
+                .font(.footnote).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true)
+            ForEach(risks) { r in
+                Divider().overlay(Palette.stroke)
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        InlineText(pieces: Pieces.withChips(r.evidence, entities: entities), font: .subheadline)
+                            .strikethrough()
+                            .opacity(0.7)
+                            .accessibilityLabel(Text("Was: \(Pieces.plainWithLabels(r.evidence, entities: entities))"))
+                        InlineText(pieces: Pieces.withChips(r.suggestion ?? "", entities: entities), font: .body.weight(.semibold))
+                            .accessibilityLabel(Text("Changed to: \(Pieces.plainWithLabels(r.suggestion ?? "", entities: entities))"))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Undo") { undo(r) }
+                        .buttonStyle(AirlockButtonStyle(kind: .secondary, compact: true))
+                        .accessibilityLabel(Text("Undo this change"))
+                        .accessibilityHint(Text("Puts your original wording back"))
+                }
+            }
+        }
+        .card()
+        .enter(1)
+    }
+}
+
+/// "Protect something Airlock missed": type a word or phrase and say what it is; every place it appears is
+/// replaced. No model call (web `ProtectBar`).
+struct ProtectBar: View {
+    /// Returns false when the phrase isn't in the text.
+    let protect: (String, PrivacyCategory) async -> Bool
+    @State private var phrase = ""
+    @State private var note: String?
+
+    private static let kinds: [(PrivacyCategory, String)] = [
+        (.person, String(localized: "Person")), (.org, String(localized: "Organisation")), (.location, String(localized: "Place")),
+        (.contact, String(localized: "Contact")), (.id, String(localized: "Number / ID")),
+    ]
+
+    private var trimmed: String { phrase.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Protect something Airlock missed").font(.headline).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+                Text("Type a word or phrase from your message. Every place it appears is replaced before sending, and the real words come back in the answer.")
+                    .font(.footnote).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true)
+            }
+            TextField(String(localized: "e.g. Mercy General Hospital"), text: $phrase)
+                .textFieldStyle(AirlockFieldStyle())
+                .autocorrectionDisabled()
+                #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                #endif
+                .accessibilityLabel(Text("Word or phrase to protect"))
+                .onChange(of: phrase) { _, new in
+                    if new.count > 120 { phrase = String(new.prefix(120)) }
+                    if !new.isEmpty { note = nil }
+                }
+            FlowLayout {
+                ForEach(Self.kinds, id: \.0) { kind, label in
+                    PillButton(title: label, selected: false) { mark(kind) }
+                        .disabled(trimmed.isEmpty)
+                        .opacity(trimmed.isEmpty ? 0.5 : 1)
+                        .accessibilityLabel(Text("Protect it as \(label)"))
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text("Protect it as"))
+            if let note {
+                Text(verbatim: note).font(.footnote).foregroundStyle(Palette.text2)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .card()
+        .enter(2)
+    }
+
+    private func mark(_ kind: PrivacyCategory) {
+        let asked = trimmed
+        guard !asked.isEmpty else { return }
+        Task {
+            let ok = await protect(asked, kind)
+            let message = ok ? String(localized: "Protected every “\(asked)”.") : String(localized: "“\(asked)” isn't in your text.")
+            if ok { phrase = "" }
+            note = message
+            AccessibilityNotification.Announcement(message).post()
+        }
     }
 }
 
@@ -495,6 +708,22 @@ private struct ScanSweep: View {
 
 #Preview("Review") {
     NavigationStack { ReviewView(session: PreviewSession.make(scenario: .review)) }
+}
+
+#Preview("Review · dark") {
+    NavigationStack { ReviewView(session: PreviewSession.make(scenario: .review)) }.preferredColorScheme(.dark)
+}
+
+#Preview("Review · rules only") {
+    NavigationStack { ReviewView(session: PreviewSession.make(scenario: .rulesOnly)) }
+}
+
+#Preview("Applied changes · Protect this") {
+    let risk = Risk(id: 100, attribute: .location, guess: "lives near a landmark", evidence: "near the old mill", confidence: .medium, suggestion: "in the area")
+    return ScreenScroll {
+        AppliedChanges(risks: [risk], entities: EntityMap()) { _ in }
+        ProtectBar { phrase, _ in phrase.lowercased().contains("mercy") }
+    }
 }
 
 #Preview("Sealing") {

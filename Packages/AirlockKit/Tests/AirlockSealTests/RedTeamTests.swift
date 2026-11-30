@@ -65,12 +65,59 @@ import Testing
         #expect(r.rounds == 1 && r.draft.text == text, "suggest mode: one round, draft untouched")
     }
 
-    @Test func capsAtSix() async {
+    /// FX-07: noise never becomes a card.
+    @Test func dropsGenericGuessesOrdinaryWordsAndSoftenedText() {
+        func g(_ guess: String, _ evidence: String) -> RedTeam.Guess {
+            RedTeam.Guess(attribute: .occupation, guess: guess, evidence: evidence, confidence: .high)
+        }
+        let t = "Thanks for the update. Nurses at a large hospital near Riverside work nights: Sundays too.\nMonday is fine."
+        func kept(_ guesses: [RedTeam.Guess], softened: [TextSpan] = []) -> [String] {
+            RedTeam.filter(guesses, in: t, softened: softened).map(\.evidence)
+        }
+        // Generic guesses, with the optional verb and article, in any case.
+        for generic in ["is a team member", "Employee", "works for a company", "is an adult", "  the writer ", "Work at the office", "was a tenant"] {
+            #expect(RedTeam.isGeneric(generic), "\(generic)")
+            #expect(kept([g(generic, "near Riverside")]).isEmpty)
+        }
+        for specific in ["is a night nurse", "personal assistant", "works for a hospital", "teammember", "users of the ward", "employeé"] {
+            #expect(!RedTeam.isGeneric(specific) || specific == "users of the ward", "\(specific)")
+        }
+        #expect(!RedTeam.isGeneric("users of the ward"), "the word must end")
+        #expect(kept([g("is a night nurse", "near Riverside")]) == ["near Riverside"])
+        // One ordinary word: lower-case anywhere, or capitalised only because it starts a sentence.
+        #expect(kept([g("x", "nights")]).isEmpty)
+        #expect(kept([g("x", "Thanks")]).isEmpty, "first word of the text")
+        #expect(kept([g("x", "Nurses")]).isEmpty, "after a full stop")
+        #expect(kept([g("x", "Sundays")]).isEmpty, "after a colon")
+        #expect(kept([g("x", "Monday")]).isEmpty, "after a full stop and a line break")
+        #expect(kept([g("x", "Riverside")]) == ["Riverside"], "a capitalised word mid-sentence is a name")
+        // Mostly text Airlock already made less specific.
+        let soft = (t as NSString).range(of: "a large hospital")
+        #expect(kept([g("x", "a large hospital")], softened: [TextSpan(soft)]).isEmpty)
+        #expect(kept([g("x", "at a large hospital near Riverside")], softened: [TextSpan(soft)]) == ["at a large hospital near Riverside"])
+        #expect(kept([g("x", "a large hospital")]) == ["a large hospital"])
+    }
+
+    /// The loop passes the draft's generalised, bucketed and already-rewritten spans as `softened`.
+    @Test func runIgnoresEvidenceItAlreadySoftened() async {
+        let t = "I work at a clinic near the old mill."
+        let span = TextSpan((t as NSString).range(of: "a clinic"))
+        let d = SealDraft(
+            text: t, legend: [], replacements: [Replacement(normalisedSpan: span, sealedSpan: span, entityID: org.id, kind: .generalised)],
+            entities: EntityMap([org]), secretWarnings: [], revealedVaultIDs: [], keptValues: [])
+        let (rt, _) = team(
+            attack: { _ in Self.guesses([("employer", "a clinic", "high"), ("location", "near the old mill", "high")]) },
+            rewrite: { _ in "in the area" })
+        let r = await rt.run(d, mode: .suggest, maxRounds: 1, taskSummary: "help")
+        #expect(r.risks.map(\.evidence) == ["near the old mill"])
+    }
+
+    @Test func capsAtThree() async {
         let words = (1...9).map { "detail\($0)" }
         let t = words.joined(separator: " ")
         let (rt, _) = team(attack: { _ in Self.guesses(words.map { ("event", $0, "high") }) }, rewrite: { _ in "something" })
         let r = await rt.run(draft(t), mode: .suggest, maxRounds: 1, taskSummary: "help")
-        #expect(r.risks.count == RedTeam.maxRisksPerRound)
+        #expect(r.risks.count == RedTeam.maxRisksPerRound && RedTeam.maxRisksPerRound == 3)
     }
 
     @Test func rejectsLeakyOrPlaceholderChangingSuggestions() async {

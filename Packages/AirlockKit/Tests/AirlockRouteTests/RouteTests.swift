@@ -160,11 +160,22 @@ func sealedMessage(_ text: String = "Hi [[PERSON_1]], the heater is still broken
         #expect(receipts[0].createdAt.hasSuffix("Z") && receipts[0].createdAt.count == 20)
         let stats = await ledger.stats(since: .distantPast)
         #expect(stats.requests == 5 && stats.cloudAnswers == 5 && stats.onDeviceAnswers == 1)
-        #expect(stats.byCategory["person"] == 10 && stats.sealedDetails == 10)
+        // The same sealed text five times: five requests, its details counted once (UX-11).
+        #expect(stats.byCategory["person"] == 2 && stats.sealedDetails == 2)
     }
 }
 
 @Suite struct ThreadTitlerTests {
+    @Test func fallbackTitlesNeverContainPlaceholders() {
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "Hi [[PERSON_1]], the heater at [[LOC_1]] has been broken") == "The heater has been broken")
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "[[PERSON_ME]]") == nil)
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "[[SECRET_1]] !!") == nil)
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "Dear team, my rent went up since [[DATE_1]] and I can't pay it all") == "My rent went up")
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "Meet me near [[LOC_1]]; bring the format [[ID_1]] wants") == "Meet me bring the format wants")
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "ok") == nil)
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "Thanks") == "Thanks", "a lone greeting is kept")
+    }
+
     @Test func cleanAcceptsPlainShortTitles() {
         #expect(ThreadTitler.clean("Title: \"broken heater repair\"\n") == "Broken heater repair")
         #expect(ThreadTitler.clean("**Asking for a repair.**") == "Asking for a repair")

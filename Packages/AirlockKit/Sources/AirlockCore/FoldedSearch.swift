@@ -18,12 +18,16 @@ public enum FoldedSearch {
     /// All non-overlapping hits of `needle` in `haystack`, left to right.
     /// `caseSensitive: true` keeps diacritic/width folding but requires exact letter case
     /// (used for everyday-word names so "Will" the name doesn't match "will" the verb).
-    public static func ranges(of needle: String, in haystack: String, caseSensitive: Bool = false) -> [TextSpan] {
+    ///
+    /// `prefolded` (made from the same `haystack`) saves folding it again for every needle.
+    public static func ranges(of needle: String, in haystack: String, caseSensitive: Bool = false, prefolded: Prefolded? = nil) -> [TextSpan] {
         let tokens = FoldCache.shared.tokens(needle, keepCase: caseSensitive)
         guard !tokens.isEmpty else { return [] }
-        let f = FoldCache.shared.folded(haystack, keepCase: caseSensitive)
+        let f = prefolded?.folded(keepCase: caseSensitive) ?? FoldCache.shared.folded(haystack, keepCase: caseSensitive)
         var results: [TextSpan] = []
         f.text.withUnsafeBufferPointer { text in
+            // Cheap reject (the reference engine's `includes`): `firstMatch` returns nil as soon as the first token
+            // occurs nowhere, without looking at the other tokens.
             var searchStart = 0
             while searchStart < text.count {
                 guard let (fs, fe) = firstMatch(tokens, in: text, from: searchStart), fe > fs else { break }
@@ -33,11 +37,34 @@ public enum FoldedSearch {
                     results.append(TextSpan(start: start, end: end))
                     searchStart = fe
                 } else {
-                    searchStart = fs + 1
+                    // Step a whole code point, as the reference engine does (a token never starts inside a surrogate pair).
+                    searchStart = fs + (UTF16.isLeadSurrogate(text[fs]) ? 2 : 1)
                 }
             }
         }
         return results
+    }
+
+    /// A haystack folded once, for callers that search it for many needles (the egress gate).
+    ///
+    /// Guarantees: `ranges(of:in:caseSensitive:prefolded:)` returns exactly what it returns without it; each
+    /// folded form is computed at most once, on first use, and is safe to share between tasks.
+    public final class Prefolded: @unchecked Sendable {
+        public let haystack: String
+        private let lock = NSLock()
+        private var sensitive: Folded?
+        private var insensitive: Folded?
+
+        public init(_ haystack: String) { self.haystack = haystack }
+
+        fileprivate func folded(keepCase: Bool) -> Folded {
+            lock.withLock {
+                if let hit = keepCase ? sensitive : insensitive { return hit }
+                let value = Folded(haystack, keepCase: keepCase)
+                if keepCase { sensitive = value } else { insensitive = value }
+                return value
+            }
+        }
     }
 
     /// The needle as the reference engine searches for it: split on whitespace, each piece folded.

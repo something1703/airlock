@@ -90,11 +90,8 @@ public struct PolicyEngine: Sendable, Hashable {
     }
 
     public var redTeamMode: RedTeamMode {
-        switch dial {
-        case .open: .off
-        case .balanced: .suggest
-        case .strict: .autoApply
-        }
+        // FX-07: the safer wording is applied by default in Balanced too; Review shows each change with Undo.
+        dial == .open ? .off : .autoApply
     }
 
     public var reviewMode: ReviewMode {

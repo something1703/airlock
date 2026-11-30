@@ -135,7 +135,7 @@ import Testing
         #expect(LLMDetector.category("FULL_NAME") == .person)
         #expect(LLMDetector.category("PERSON NAME") == .person)
         #expect(LLMDetector.category("DATE_OF_BIRTH") == .date)
-        #expect(LLMDetector.category("EMAIL ADDRESS") == .location, "first containment rule that fits, as in the reference engine")
+        #expect(LLMDetector.category("EMAIL ADDRESS") == .contact, "contact is tested before location, as in the reference engine")
         #expect(LLMDetector.category("PHONE_NUMBER") == .contact)
         #expect(LLMDetector.category("THING") == nil)
         #expect(LLMDetector.category("") == nil)

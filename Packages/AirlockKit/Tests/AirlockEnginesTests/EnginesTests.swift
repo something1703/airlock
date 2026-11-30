@@ -40,7 +40,7 @@ import Testing
 
     @Test func instructionsPerRoute() {
         #expect(ModelPlan.plan(route: .phoneFirst, config: config).instructionsID == "phone-system.v1")
-        #expect(ModelPlan.plan(route: .cloudFirst, config: config).instructionsID == "cloud-system.v1")
+        #expect(ModelPlan.plan(route: .cloudFirst, config: config).instructionsID == "cloud-system.v2")
     }
 }
 

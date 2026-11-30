@@ -5,7 +5,7 @@ import Foundation
 /// Preview fixtures: an in-memory session on demo engines with fictional data only.
 @MainActor
 enum PreviewSession {
-    enum Scenario { case empty, seeded, review, thread, ledger, guess, scrub }
+    enum Scenario { case empty, seeded, review, rulesOnly, thread, ledger, guess, scrub }
 
     static let vault = [
         VaultEntry(id: "v-me", canonical: "Maya Chen", aliases: ["Maya"], category: .person, roleHint: "me", isUser: true),
@@ -14,14 +14,15 @@ enum PreviewSession {
 
     static func make(scenario: Scenario = .empty) -> AirlockSession {
         let defaults = UserDefaults(suiteName: "airlock.preview.\(UUID().uuidString)") ?? .standard
-        let session = AirlockSession(services: .preview(), defaults: defaults)
+        // Rules only: the on-device model isn't available, so Review asks the user to confirm they read the text.
+        let session = AirlockSession(services: .preview(phone: scenario == .rulesOnly ? .appleIntelligenceNotEnabled : .available), defaults: defaults)
         session.setPrefs { $0.onboarded = scenario != .empty }
         Task {
             await session.load()
             guard scenario != .empty else { return }
             await session.saveVault(vault)
             switch scenario {
-            case .review: await session.startReview(AirlockSession.sample, task: .reply)
+            case .review, .rulesOnly: await session.startReview(AirlockSession.sample, task: .reply)
             case .thread, .ledger:
                 await session.startReview(AirlockSession.sample, task: .reply)
                 await session.send()

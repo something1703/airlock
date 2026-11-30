@@ -8,8 +8,8 @@ import Foundation
 /// The phone engine is a `MockPhoneEngine` with a little latency so the sealing steps are visible;
 /// the sealed engines stream like the real SDK (cumulative snapshots).
 enum DemoEngines {
-    static func make(latency: Duration = .milliseconds(450)) -> MockEngines {
-        let phone = MockPhoneEngine(latency: latency) { id, text in
+    static func make(latency: Duration = .milliseconds(450), phone availability: PhoneAvailability = .available) -> MockEngines {
+        let phone = MockPhoneEngine(availability: availability, latency: latency) { id, text in
             switch id {
             case "detect.v1": return detect(chunk(of: text))
             case "gen.v1": return rewrite(phrase(of: text))

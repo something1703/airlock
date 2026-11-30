@@ -112,6 +112,18 @@ enum Pieces {
         return out
     }
 
+    /// The same text read aloud: each placeholder id spoken as its chip label ("Person 1 · landlord").
+    static func plainWithLabels(_ text: String, entities: EntityMap) -> String {
+        withChips(text, entities: entities).map { piece in
+            switch piece {
+            case .text(let t): t
+            case .chip(let label, _, _, _): label
+            case .restored(let t): t
+            }
+        }
+        .joined()
+    }
+
     /// A restored answer: real details underlined, secrets as "hidden code" chips.
     static func restored(_ segments: [RestoredSegment]) -> [InlinePiece] {
         segments.map { s in

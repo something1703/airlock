@@ -220,9 +220,12 @@ public struct EgressGate: Sendable {
         let haystacks = skeleton == text ? [text] : [text, skeleton]
         var hits: [GateHit] = []
         var seen: Set<TextSpan> = []
+        // Fold each haystack once, not once per term.
+        let folded = haystacks.map { FoldedSearch.Prefolded($0) }
         for term in terms {
-            for hay in haystacks {
-                for span in FoldedSearch.ranges(of: term.text, in: hay, caseSensitive: term.caseSensitive) where !seen.contains(span) {
+            for (hay, pre) in zip(haystacks, folded) {
+                for span in FoldedSearch.ranges(of: term.text, in: hay, caseSensitive: term.caseSensitive, prefolded: pre)
+                where !seen.contains(span) {
                     seen.insert(span)
                     hits.append(GateHit(check: term.check, category: term.category, span: span, legendIndex: legendIndex))
                 }

@@ -73,10 +73,13 @@ public actor ReceiptLedger {
         let recent = receipts.filter { $0.createdAt >= iso }
         var byCategory: [String: Int] = [:]
         let categories = Set(PrivacyCategory.allCases.map(\.rawValue))
-        for r in recent {
+        // The same sealed text sent again (e.g. "what could Gemini guess?") is another request, not more details (UX-11).
+        var seen: Set<String> = []
+        let distinct = recent.filter { seen.insert($0.outboundSha256).inserted }
+        for r in distinct {
             for (k, v) in r.counts where categories.contains(k) { byCategory[k, default: 0] += v }
         }
-        let generalised = recent.reduce(0) { $0 + ($1.counts["generalised"] ?? 0) }
+        let generalised = distinct.reduce(0) { $0 + ($1.counts["generalised"] ?? 0) }
         return LedgerStats(
             requests: recent.count, sealedDetails: byCategory.values.reduce(0, +) + generalised, generalised: generalised,
             onDeviceAnswers: onDeviceAnswers.filter { $0 >= start }.count

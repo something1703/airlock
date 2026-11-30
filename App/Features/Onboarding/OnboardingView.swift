@@ -104,6 +104,8 @@ struct OnboardingView: View {
                 .buttonStyle(.ghost)
             }
             .card()
+            Text("In the Vault you can add other ways you write each name, including in other scripts.")
+                .font(.footnote).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Continue") { Task { await saveVault() } }.buttonStyle(.primary)
                 Button("Skip") { next(2) }.buttonStyle(.ghost)

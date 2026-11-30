@@ -194,22 +194,92 @@ final class ProgressLog: @unchecked Sendable {
         #"{"guesses":[{"attribute":"location","guess":"lives in a small town","evidence":"near the old mill","confidence":"medium"}]}"#
     let townRaw = "Hi Raj, I work nights at Mercy General Hospital near the old mill. Thanks, Maya Chen"
 
-    @Test func balancedReturnsRiskCardsAndForcesReview() async throws {
+    /// FX-07: Balanced applies the safer wording by default; undoing one reseals without new model calls.
+    @Test func balancedAppliesRewritesByDefaultAndUndoReseals() async throws {
         let phone = Self.phone(rewrite: "in the area", attack: Self.townGuess)
-        let r = await try pipeline(phone).run(RawText(townRaw, source: .paste))
-        #expect(r.risks.count == 1 && r.risks[0].suggestion == "in the area")
-        #expect(r.draft.text.contains("near the old mill"), "Balanced never rewrites on its own")
-        #expect(r.requiresReview && r.reasons.contains(.risks(count: 1)))
-
-        // "Use suggestion" in Review → reseal applies it, no extra model calls.
-        let calls = phone.calledPromptIDs.count
         let p = try pipeline(phone)
-        let accepted = await p.reseal(r, overrides: [:], acceptedRisks: r.risks)
-        #expect(accepted.draft.text.contains("at a large hospital in the area."))
-        #expect(!accepted.reasons.contains(.risks(count: 1)))
-        #expect(phone.calledPromptIDs.count == calls)
-        let sealed = try EgressGate(patterns: fixturePatterns, vault: vault).seal(accepted.draft)
+        let r = await p.run(RawText(townRaw, source: .paste))
+        #expect(r.risks.count == 1 && r.risks[0].suggestion == "in the area")
+        #expect(r.acceptedRisks.count == 1)
+        #expect(r.draft.text.contains("at a large hospital in the area."))
+        #expect(r.pendingRisks.isEmpty && !r.reasons.contains(.risks(count: 1)))
+        let sealed = try EgressGate(patterns: fixturePatterns, vault: vault).seal(r.draft)
         #expect(sealed.gateReport.counts["redteamApplied"] == 1)
+
+        // Undo in Review → reseal puts the original wording back, no extra model calls.
+        let calls = phone.calledPromptIDs.count
+        let undone = await p.reseal(r, overrides: [:], acceptedRisks: [])
+        #expect(undone.draft.text.contains("near the old mill"))
+        #expect(phone.calledPromptIDs.count == calls)
+        _ = try EgressGate(patterns: fixturePatterns, vault: vault).seal(undone.draft)
+    }
+
+    // MARK: Protect this (user-marked details)
+
+    let protectRaw = "Hi Raj, I work nights at Mercy General Hospital. Mercy General Hospital is far from 14 Elm St."
+
+    /// Rules only: the on-device model is unavailable, so the organisation's name is missed (INV-9 path).
+    func rulesOnly() throws -> (SealPipeline, MockPhoneEngine) {
+        let phone = MockPhoneEngine(answering: "", availability: .appleIntelligenceNotEnabled)
+        let p = SealPipeline(
+            phone: phone, patterns: fixturePatterns, vault: [vault[1]], prompts: try PromptLibrary(),
+            settings: SealSettings(dial: .balanced, nlTaggerEnabled: false, today: utcDate("2026-11-21")))
+        return (p, phone)
+    }
+
+    @Test func protectSealsEveryOccurrenceKeepsNumbersAndTogglesAndPassesTheGate() async throws {
+        let (p, phone) = try rulesOnly()
+        let r = await p.run(RawText(protectRaw, source: .paste))
+        #expect(r.draft.text.contains("Mercy General Hospital"))
+        let raj = try #require(r.draft.entities.sorted.first { $0.canonical == "Raj Patel" })
+        let overrides = [raj.id: UserOverride(action: .keep, revealThisTime: true)]
+        let kept = await p.reseal(r, overrides: overrides)
+        #expect(kept.draft.text.contains("Raj"))
+
+        let out = try #require(await p.protect(kept, phrase: "mercy general hospital", as: .org, overrides: overrides))
+        let org1 = PlaceholderID(category: .org, number: 1)
+        #expect(out.overrides[org1]?.action == .placeholder)
+        #expect(out.overrides[raj.id]?.action == .keep)
+        #expect(!out.result.draft.text.contains("Mercy"))
+        #expect(out.result.draft.text.components(separatedBy: "[[ORG_1]]").count == 3, "both occurrences, one placeholder")
+        #expect(out.result.draft.entities[raj.id]?.canonical == "Raj Patel")
+        #expect(out.result.draft.text.contains("Raj"))
+        #expect(out.result.draft.entities[org1]?.sources.contains(.user) == true)
+        #expect(phone.calledPromptIDs.isEmpty, "no model call")
+        _ = try EgressGate(patterns: fixturePatterns, vault: [vault[1]]).seal(out.result.draft)
+    }
+
+    @Test func protectIsANoOpForTextThatIsNotThere() async throws {
+        let (p, _) = try rulesOnly()
+        let r = await p.run(RawText(protectRaw, source: .paste))
+        #expect(await p.protect(r, phrase: "Nowhere Clinic", as: .org, overrides: [:]) == nil)
+        #expect(await p.protect(r, phrase: "   ", as: .org, overrides: [:]) == nil)
+        #expect(await p.protect(r, phrase: "Mercy General Hospital", as: .quasi, overrides: [:]) == nil)
+    }
+
+    /// user > vault > pattern > llm.
+    @Test func aUserMarkInsideAnExistingDetectionWins() async throws {
+        let (p, _) = try rulesOnly()
+        let r = await p.run(RawText("Visit 14 Elm St tomorrow", source: .paste))
+        let out = try #require(await p.protect(r, phrase: "Elm", as: .location, overrides: [:]))
+        #expect(!out.result.draft.text.contains("Elm"))
+    }
+
+    /// A mark made while the red-team check is still running survives the late result, and the rewrite still lands.
+    @Test func aMarkMadeWhileTheCheckRunsSurvivesTheLateResult() async throws {
+        let gate = Gate()
+        let phone = Self.gated(Self.phone(rewrite: "in the area", attack: Self.townGuess), by: gate)
+        let p = try pipeline(phone)
+        let (early, later) = await p.runStaged(RawText(townRaw + " See you at Willowbrook Court.", source: .paste))
+        #expect(early.redTeamPending && early.draft.text.contains("Willowbrook"))
+        let marked = try #require(await p.protect(early, phrase: "willowbrook court", as: .location, overrides: [:]))
+        #expect(marked.result.redTeamPending && !marked.result.draft.text.contains("Willowbrook"))
+        await gate.release()
+        let full = try #require(await later?.value)
+        let joined = await p.join(full, onto: marked.result, overrides: marked.overrides, acceptedRisks: full.acceptedRisks)
+        #expect(!joined.redTeamPending)
+        #expect(!joined.draft.text.contains("Willowbrook") && !joined.draft.text.contains("old mill"))
+        _ = try EgressGate(patterns: fixturePatterns, vault: vault).seal(joined.draft)
     }
 
     /// A phone that behaves like `base` but holds the red-team's attack call until `gate` is released.
@@ -220,7 +290,7 @@ final class ProgressLog: @unchecked Sendable {
         }
     }
 
-    /// FX-02: Balanced shows the draft before the red-team finishes; the risk cards arrive with the late result.
+    /// FX-02: Balanced shows the draft before the red-team finishes; its rewrites arrive applied (FX-07).
     @Test func stagedBalancedShowsTheDraftFirst() async throws {
         let gate = Gate()
         let base = Self.phone(rewrite: "in the area", attack: Self.townGuess)
@@ -233,10 +303,11 @@ final class ProgressLog: @unchecked Sendable {
         await gate.release()
         let full = await task.value
         #expect(!full.redTeamPending)
-        #expect(full.risks.count == 1 && full.acceptedRisks.isEmpty)
-        #expect(full.draft.text == early.draft.text)
-        #expect(full.reasons.contains(.risks(count: 1)))
+        #expect(full.risks.count == 1 && full.acceptedRisks.count == 1)
+        #expect(!full.draft.text.contains("near the old mill"))
+        #expect(full.pendingRisks.isEmpty)
         #expect(full.timings.redTeamCalls > 0)
+        #expect(full.timings.total == early.timings.total)
     }
 
     /// FX-02: Strict also shows the draft first; its rewrites arrive with the late result, and Review stays mandatory.

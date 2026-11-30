@@ -37,6 +37,8 @@ struct ThreadView: View {
         }
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            // The floating tab bar would sit on top of the follow-up box and its button (UX-14).
+            .toolbarVisibility(.hidden, for: .tabBar)
         #endif
     }
 
@@ -225,6 +227,11 @@ struct AssistantBubble: View {
             } else {
                 InlineText(pieces: Pieces.restored(turn.segments), unsealNew: turn.animate)
                     .textSelection(.enabled)
+            }
+            if turn.summary?.receipt != nil, turn.pasted == nil, turn.status == .done {
+                // Every cloud answer ends with this quiet line (docs/06-UI-UX.md §9).
+                Text("Airlock helps you understand and prepare. This isn't legal, medical or financial advice.")
+                    .font(.footnote).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true)
             }
             if let s = turn.summary {
                 receiptLine(s)
