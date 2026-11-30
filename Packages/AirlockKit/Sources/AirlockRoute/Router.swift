@@ -30,6 +30,14 @@ public enum TaskKind: Sendable, Hashable {
         }
     }
 
+    /// Gemini may call private tools (dates, roles, free time) while drafting a reply or proposing a meeting.
+    public var usesTools: Bool {
+        if case .reply = self { true } else { false }
+    }
+
+    /// "Propose a meeting time" is a reply draft (`task.reply.v1`) with this tone; the tools supply the dates.
+    public static let meetingTone = "friendly and clear, proposing 2 specific meeting times that work for me"
+
     /// The answer is written as the user (signature restores `[[PERSON_ME]]` to their first name).
     public var writesAsUser: Bool {
         switch self {

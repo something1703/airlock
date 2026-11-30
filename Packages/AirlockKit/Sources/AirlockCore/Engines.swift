@@ -195,11 +195,25 @@ public enum ToolReply: Sendable, Hashable {
     case unavailable
 }
 
+/// Answers one model turn's function calls: one reply per call, in the same order. `final == true` tells the
+/// engine that the model must answer after these replies (no further tool rounds are run).
+public typealias ToolRoundHandler = @Sendable (_ calls: [ToolCall]) async -> (replies: [ToolReply], final: Bool)
+
 /// Cloud function calling with private tools.
+///
+/// Guarantees: cloud-only; the engine never runs a tool itself — every call comes back to the caller, which
+/// asks the user and gate-seals the reply (INV-5); a reply can only be a `ToolReply`.
 public protocol ToolCapableEngine: Sendable {
     func runToolLoop(
         _ sealed: SealedText, task: TaskSpec, tools: [ToolSpec],
         executor: @escaping @Sendable (ToolCall) async -> ToolReply
+    ) async throws(EngineError) -> EngineResult
+
+    /// One sealed request (with its sealed history) answered with tools, a whole round of calls at a time, so the
+    /// caller can show parallel consent cards and enforce `tool_max_rounds`.
+    func runToolRounds(
+        _ sealed: SealedText, task: TaskSpec, history: SealedHistory?, tools: [ToolSpec], quality: AnswerQuality,
+        round: @escaping ToolRoundHandler
     ) async throws(EngineError) -> EngineResult
 }
 

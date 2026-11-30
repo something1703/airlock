@@ -50,8 +50,14 @@ struct ThreadView: View {
                     switch turn {
                     case .user(let u): UserBubble(turn: u, entities: thread.entities, copiedOnly: thread.mode == .scrub)
                     case .assistant(let a):
-                        AssistantBubble(turn: a, retry: { onDevice in Task { await session.retry(thread.id, onDeviceOnly: onDevice) } })
+                        AssistantBubble(
+                            turn: a, retry: { onDevice in Task { await session.retry(thread.id, onDeviceOnly: onDevice) } },
+                            waitingForYou: a.status == .streaming && session.consents.contains { $0.threadID == thread.id })
                     }
+                }
+                // F-23: Gemini asked for something on this device; nothing is shared until the user answers.
+                ForEach(session.consents.filter { $0.threadID == thread.id }) { consent in
+                    ConsentCard(session: session, consent: consent).id(consent.id)
                 }
                 if thread.mode == .scrub {
                     PasteBackCard(session: session, threadID: thread.id).id("followUp")
@@ -67,6 +73,10 @@ struct ThreadView: View {
                 Text(
                     "Your words, the answers and the real names for this conversation are removed. Its receipts stay in the Ledger so the chain can still be verified. They only ever held the sealed text."
                 )
+            }
+            .onChange(of: session.consents.last?.id) { _, id in
+                guard let id, session.consents.last?.threadID == thread.id else { return }
+                withAnimation(Motion.animation(.default, reduce: reduceMotion)) { proxy.scrollTo(id, anchor: .center) }
             }
             .onChange(of: thread.turns.count) { _, _ in
                 withAnimation(Motion.animation(.default, reduce: reduceMotion)) { proxy.scrollTo("followUp", anchor: .bottom) }
@@ -207,11 +217,14 @@ struct UserBubble: View {
 struct AssistantBubble: View {
     let turn: AssistantTurn
     let retry: (_ onDeviceOnly: Bool) -> Void
+    /// A consent card for this answer is open below.
+    var waitingForYou = false
     @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             RouteBadge(summary: turn.summary, status: turn.status, pasted: turn.pasted != nil)
+            ToolLog(tools: turn.tools)
             if turn.status == .error {
                 Banner(tone: .risk, title: (turn.failure ?? .other).message) {
                     HStack {
@@ -222,6 +235,8 @@ struct AssistantBubble: View {
                     }
                     .padding(.top, 6)
                 }
+            } else if turn.segments.isEmpty, waitingForYou {
+                Text("Gemini is waiting for your answer below.").font(.footnote).foregroundStyle(Palette.text2)
             } else if turn.segments.isEmpty {
                 TypingIndicator()
             } else {

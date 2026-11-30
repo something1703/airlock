@@ -4,6 +4,7 @@ import AirlockLedger
 import AirlockRestore
 import AirlockRoute
 import AirlockSeal
+import AirlockTools
 import Foundation
 
 /// Top-level sections (iPhone tabs, Mac/iPad sidebar).
@@ -45,7 +46,7 @@ enum SidebarItem: Hashable, Sendable {
 
 /// The intent pills (web `TASKS`). Stored with each conversation.
 enum TaskOption: String, Codable, CaseIterable, Sendable, Hashable {
-    case help, reply, explain, summary, questions, actions
+    case help, reply, explain, summary, questions, actions, meeting
 
     var kind: TaskKind {
         switch self {
@@ -55,6 +56,8 @@ enum TaskOption: String, Codable, CaseIterable, Sendable, Hashable {
         case .summary: .summary
         case .questions: .questions
         case .actions: .actions
+        // A reply draft whose tone asks for two times; the private tools supply the dates.
+        case .meeting: .reply(tone: TaskKind.meetingTone)
         }
     }
 
@@ -66,6 +69,7 @@ enum TaskOption: String, Codable, CaseIterable, Sendable, Hashable {
         case .summary: String(localized: "Summarise")
         case .questions: String(localized: "Questions to ask")
         case .actions: String(localized: "List actions")
+        case .meeting: String(localized: "Propose a meeting time")
         }
     }
 }
@@ -75,6 +79,27 @@ struct Prefs: Codable, Equatable, Sendable {
     var dial: DialPreset = .balanced
     var preference: AnswerPreference = .auto
     var onboarded = false
+    /// "Back up sealed history" (F-52). On by default; only sealed turns that already went to Gemini sync.
+    var backup = true
+    /// Private tools the user chose "Always allow" for (no consent card).
+    var toolsAlwaysAllow: [ToolName] = []
+    /// Free times come from the user's calendars (EventKit) rather than an imported file.
+    var useDeviceCalendar = false
+
+    init(dial: DialPreset = .balanced) {
+        self.dial = dial
+    }
+
+    /// Preferences saved by an earlier build have fewer keys; anything missing keeps its default.
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dial = try c.decodeIfPresent(DialPreset.self, forKey: .dial) ?? .balanced
+        preference = try c.decodeIfPresent(AnswerPreference.self, forKey: .preference) ?? .auto
+        onboarded = try c.decodeIfPresent(Bool.self, forKey: .onboarded) ?? false
+        backup = try c.decodeIfPresent(Bool.self, forKey: .backup) ?? true
+        toolsAlwaysAllow = (try? c.decodeIfPresent([ToolName].self, forKey: .toolsAlwaysAllow)) ?? []
+        useDeviceCalendar = try c.decodeIfPresent(Bool.self, forKey: .useDeviceCalendar) ?? false
+    }
 }
 
 /// Why an answer failed, as a stable code (never content; INV-8). Wording is localised.
@@ -177,6 +202,8 @@ struct AssistantTurn: Identifiable, Sendable {
     var pasted: String?
     /// FX-02: written by the on-device model from the raw message, so it may hold real names; never sent or backed up.
     var local = false
+    /// Private tool calls made for this answer (F-23), with the exact gate-checked JSON that went back to Gemini.
+    var tools: [ToolActivity] = []
 }
 
 enum Turn: Identifiable, Sendable {

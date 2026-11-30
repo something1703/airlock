@@ -4,6 +4,7 @@ import AirlockEngineMocks
 import AirlockEngines
 import AirlockPrompts
 import AirlockStore
+import AirlockSync
 import Foundation
 import os
 
@@ -31,6 +32,8 @@ struct AppServices: Sendable {
     let online: @Sendable () -> Bool
     let stores: AirlockStores
     let conversations: ConversationStore
+    /// Sealed-history backup (Firestore in live mode, an in-memory stand-in in demo mode).
+    let sync: (any SealedSync)?
     /// False when the Keychain key can't be created (e.g. an unsigned Mac build): data is then kept
     /// in memory only — never written unencrypted (INV-6).
     let persistent: Bool
@@ -90,6 +93,7 @@ struct AppServices: Sendable {
             online: online,
             stores: AirlockStores(directory: storeDir.appendingPathComponent("store", isDirectory: true), keys: keys),
             conversations: ConversationStore(directory: storeDir.appendingPathComponent("conversations", isDirectory: true), keys: keys),
+            sync: mode == .live ? FirestoreSync() : DemoSync(),
             persistent: persistent, demoScript: mode.isDemo ? DemoScript(arguments: arguments) : nil)
     }
 
@@ -104,7 +108,8 @@ struct AppServices: Sendable {
         return AppServices(
             mode: .demo(noFirebase: false), config: config, prompts: prompts, patterns: patterns, engines: DemoEngines.make(latency: latency, phone: phone),
             availability: { phone }, online: { true }, stores: AirlockStores(directory: dir.appendingPathComponent("store"), keys: keys),
-            conversations: ConversationStore(directory: dir.appendingPathComponent("conversations"), keys: keys), persistent: true, demoScript: nil)
+            conversations: ConversationStore(directory: dir.appendingPathComponent("conversations"), keys: keys), sync: DemoSync(), persistent: true,
+            demoScript: nil)
     }
 }
 

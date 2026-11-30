@@ -41,6 +41,7 @@ struct AskView: View {
             .accessibilityHint(Text("You can also drop text or a .txt file here"))
             .enter(1)
             TaskPills(selection: $task)
+            if task == .meeting { MeetingHint(session: session) }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { sealButton; sampleButton }
                 VStack(alignment: .leading, spacing: 10) { sealButton; sampleButton }

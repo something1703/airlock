@@ -2,6 +2,7 @@ import AirlockCore
 import AirlockLedger
 import AirlockPrompts
 import AirlockRestore
+import AirlockTools
 import Foundation
 
 /// The finished answer, restored on device.
@@ -19,6 +20,8 @@ public struct AnswerOutcome: Sendable {
     public let latency: Duration
     /// Present whenever the sealed text may have left the phone.
     public let receipt: Receipt?
+    /// Private tool calls made while answering, with the exact gate-checked JSON that went back to Gemini.
+    public var tools: [ToolActivity] = []
 }
 
 /// Streaming updates for the Thread screen.
@@ -27,6 +30,8 @@ public enum AnswerEvent: Sendable {
     case started(Route)
     /// Restored text so far (cumulative) and its segments (for underlines).
     case partial(text: String, segments: [RestoredSegment])
+    /// Private tool calls so far (a call waiting for the user has status `asking`).
+    case tools([ToolActivity])
     case finished(AnswerOutcome)
 }
 
@@ -53,14 +58,14 @@ public actor AnswerService {
 
     public nonisolated func answer(
         _ sealed: SealedText, task: TaskKind, question: SealedText? = nil, history: SealedHistory? = nil, restore: RestoreContext,
-        preference: AnswerPreference = .auto, threadId: String, sealLatency: Duration = .zero
+        preference: AnswerPreference = .auto, threadId: String, sealLatency: Duration = .zero, tools: ToolSetup? = nil
     ) -> AsyncThrowingStream<AnswerEvent, any Error> {
         AsyncThrowingStream { continuation in
             let work = Task {
                 do {
                     let outcome = try await self.run(
                         sealed, task: task, question: question, history: history, restore: restore, preference: preference,
-                        threadId: threadId, sealLatency: sealLatency
+                        threadId: threadId, sealLatency: sealLatency, tools: tools
                     ) { continuation.yield($0) }
                     continuation.yield(.finished(outcome))
                     continuation.finish()
@@ -74,9 +79,12 @@ public actor AnswerService {
 
     private func run(
         _ sealed: SealedText, task: TaskKind, question: SealedText?, history: SealedHistory?, restore: RestoreContext,
-        preference: AnswerPreference, threadId: String, sealLatency: Duration, emit: @Sendable (AnswerEvent) -> Void
+        preference: AnswerPreference, threadId: String, sealLatency: Duration, tools: ToolSetup?, emit: @escaping @Sendable (AnswerEvent) -> Void
     ) async throws -> AnswerOutcome {
-        let (route, quality) = Router.route(for: task, sealed: sealed, preference: preference)
+        let (planned, quality) = Router.route(for: task, sealed: sealed, preference: preference)
+        // Drafting a reply may use private tools. Function responses can't be answered on device, so that path is cloud-only.
+        let toolSetup = tools.flatMap { $0.tools.isEmpty || !task.usesTools || !(planned == .cloudFirst || planned == .cloudOnly) ? nil : $0 }
+        let route: Route = toolSetup == nil ? planned : .cloudOnly
         let spec: TaskSpec
         do { spec = try catalog.spec(task, question: question) } catch { throw EngineError.other(code: "prompt") }
         emit(.started(route))
@@ -89,12 +97,23 @@ public actor AnswerService {
         var modelVersion = ""
         let clock = ContinuousClock()
         let start = clock.now
+        var activity: [ToolActivity] = []
         do {
-            for try await chunk in engines.sealed(route: route, quality: quality).stream(sealed, task: spec, history: history) {
+            if let toolSetup {
+                let done = try await ToolLoop.run(
+                    engine: engines.tools, setup: toolSetup, sealed: sealed, task: spec, history: history, quality: quality
+                ) { emit(.tools($0)) }
+                activity = done.activity
+                modelText = done.result.text
+                modelVersion = done.result.modelVersion
+                restorer.update(cumulative: modelText)
+            } else {
+              for try await chunk in engines.sealed(route: route, quality: quality).stream(sealed, task: spec, history: history) {
                 modelText = chunk.cumulativeText
                 if let v = chunk.modelVersion, !v.isEmpty { modelVersion = v }
                 restorer.update(cumulative: modelText)
                 emit(.partial(text: restorer.text, segments: restorer.segments))
+              }
             }
         } catch let error as EngineError where error == .armorBlocked {
             await ledger.append(
@@ -120,6 +139,6 @@ public actor AnswerService {
             modelText: modelText, restored: Restorer.result(from: restorer),
             fidelity: FidelityCheck.check(modelOutput: modelText, context: ctx),
             route: route, modelVersion: modelVersion, ranOnDevice: ranOnDevice,
-            fellBackToPhone: ranOnDevice && (route == .cloudFirst || route == .cloudOnly), latency: latency, receipt: receipt)
+            fellBackToPhone: ranOnDevice && (route == .cloudFirst || route == .cloudOnly), latency: latency, receipt: receipt, tools: activity)
     }
 }

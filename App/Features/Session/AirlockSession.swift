@@ -6,6 +6,7 @@ import AirlockRestore
 import AirlockRoute
 import AirlockSeal
 import AirlockStore
+import AirlockTools
 import Foundation
 import Observation
 import os
@@ -57,6 +58,13 @@ final class AirlockSession {
     var proof: ProofState?
     @ObservationIgnored var proofThread = "proof"
 
+    /// Private tool calls waiting for the user's answer (consent cards).
+    var consents: [PendingConsent] = []
+    /// Where free times come from (nil = no calendar).
+    var calendarInfo: CalendarInfo?
+    @ObservationIgnored var calendarData: CalendarData?
+    @ObservationIgnored var consentWaiters: [String: CheckedContinuation<ConsentDecision, Never>] = [:]
+
     @ObservationIgnored var ledger = ReceiptLedger()
     @ObservationIgnored private var answers: AnswerService
     @ObservationIgnored private var reviewPipeline: SealPipeline?
@@ -85,6 +93,7 @@ final class AirlockSession {
             engines: services.engines, prompts: services.prompts, ledger: ledger, armorExpected: services.config.bool("armor_expected"))
         receipts = saved
         threads = await loadThreads()
+        await loadCalendar()
         await services.stores.purgeCaptures(olderThanDays: services.config.int("raw_purge_days"))
         await refreshStats()
         await refreshAvailability()
@@ -231,6 +240,7 @@ final class AirlockSession {
         case .summary: String(localized: "Summary of a message")
         case .questions: String(localized: "Questions to ask")
         case .actions: String(localized: "Actions from a message")
+        case .meeting: String(localized: "Meeting time")
         }
     }
 
@@ -484,6 +494,7 @@ final class AirlockSession {
         await stream(threadID: threadID, sealed: sealed, task: r.task, entities: entities, history: history, sealLatency: result.sealDuration)
         if isNew { await nameThread(threadID, sealed: sealed) }
         await persist(threadID)
+        backup(threadID)
         return true
     }
 
@@ -602,6 +613,7 @@ final class AirlockSession {
             threadID: threadID, sealed: sealed, task: last.task, entities: t.entities, history: history, sealLatency: .zero,
             preference: onDeviceOnly ? .phoneOnly : nil)
         await persist(threadID)
+        backup(threadID)
     }
 
     private func stream(
@@ -611,17 +623,20 @@ final class AirlockSession {
         let firstName = vault.first(where: \.isUser).flatMap { $0.canonical.split(whereSeparator: \.isWhitespace).first.map(String.init) }
         let events = answers.answer(
             sealed, task: task.kind, history: history.turns.isEmpty ? nil : history, restore: RestoreContext(entities: entities, userFirstName: firstName),
-            preference: preference ?? prefs.preference, threadId: threadID, sealLatency: sealLatency)
+            preference: preference ?? prefs.preference, threadId: threadID, sealLatency: sealLatency,
+            tools: toolSetup(threadID: threadID, entities: entities))
         do {
             for try await event in events {
                 switch event {
                 case .started: break
+                case .tools(let activity): updateLastAnswer(threadID) { $0.tools = activity }
                 case .partial(_, let segments): updateLastAnswer(threadID) { $0.segments = segments }
                 case .finished(let outcome):
                     updateLastAnswer(threadID) {
                         $0.status = .done
                         $0.segments = outcome.restored.segments
                         $0.summary = AnswerSummary(outcome)
+                        $0.tools = outcome.tools
                     }
                 }
             }
@@ -633,6 +648,7 @@ final class AirlockSession {
                 $0.failure = failure
             }
         }
+        dropConsents(threadID)
         receipts = await ledger.receipts
         do { try await services.conversations.saveReceipts(receipts) } catch { Self.log.error("Receipt save failed") }
         await refreshStats()
@@ -674,7 +690,8 @@ final class AirlockSession {
                     outcome: s.map {
                         StoredOutcome(
                             route: $0.route, modelVersion: $0.modelVersion, ranOnDevice: $0.ranOnDevice, fellBackToPhone: $0.fellBackToPhone,
-                            latencyMs: $0.latencyMs, receiptID: $0.receipt?.id, local: a.local ? true : nil)
+                            latencyMs: $0.latencyMs, receiptID: $0.receipt?.id, local: a.local ? true : nil,
+                            tools: a.tools.isEmpty ? nil : a.tools)
                     })
             }
         }
@@ -723,7 +740,8 @@ final class AirlockSession {
                     turns.append(
                         .assistant(
                             AssistantTurn(
-                                task: task, status: status, segments: restored.segments, summary: summary, failure: failure, animate: false, pasted: pasted)))
+                                task: task, status: status, segments: restored.segments, summary: summary, failure: failure, animate: false, pasted: pasted,
+                                tools: outcome?.tools ?? [])))
                 }
             }
             out.append(ChatThread(id: rec.id, title: rec.title, mode: rec.mode, task: rec.task, entities: entities, turns: turns, createdAt: rec.createdAt))
@@ -739,6 +757,9 @@ final class AirlockSession {
         } catch {
             Self.log.error("Conversation delete failed")
         }
+        dropConsents(id)
+        // The cloud copy of this conversation goes too (best-effort, never waited for).
+        if let sync = services.sync { Task.detached(priority: .utility) { await sync.deleteThread(id) } }
         threads.removeAll { $0.id == id }
         guesses[id] = nil
         if askPath.contains(.thread(id)) { askPath = [] }
@@ -764,8 +785,13 @@ final class AirlockSession {
 
     // MARK: Delete everything
 
-    /// Removes the Vault, conversations, receipts and captures, then destroys the encryption key.
+    /// Removes the Vault, conversations, receipts and captures, the backed-up sealed history, then destroys the encryption key.
     func deleteEverything() async {
+        // The cloud copy first, while this install can still prove who it is.
+        await services.sync?.deleteAll()
+        dropConsents()
+        calendarData = nil
+        calendarInfo = nil
         // Conversations first: they share the key that `AirlockStores.deleteEverything()` destroys.
         do { try await services.conversations.deleteAll() } catch { Self.log.error("Conversation wipe failed") }
         do { try await services.stores.deleteEverything() } catch { Self.log.error("Store wipe failed") }
@@ -866,6 +892,21 @@ final class AirlockSession {
         case "about":
             go(.settings)
             showAbout = true
+        case "consent":
+            // F-23: "Propose a meeting time" with the sample calendar; Gemini's two requests wait for an answer.
+            await useSampleCalendar()
+            await startReview(Self.sample, task: .meeting)
+            Task { await send() }
+        case "tools":
+            // F-23: the same, with both requests allowed: the draft holds two real free slots and the log shows what was shared.
+            await useSampleCalendar()
+            await startReview(Self.sample, task: .meeting)
+            let sending = Task { await send() }
+            while threads.first?.lastAnswer?.status != .done, threads.first?.lastAnswer?.status != .error {
+                for c in consents { answerConsent(c.id, .allow) }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            _ = await sending.value
         case "proof": go(.proof)
         case "proof-confirm":
             // FX-06: sealed claims shown, nothing sent yet.
