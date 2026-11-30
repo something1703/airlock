@@ -36,3 +36,68 @@ export function expandNameMentions(text: string, candidates: readonly Candidate[
   }
   return out.sort((a, b) => a.span.start - b.span.start || a.span.end - b.span.end);
 }
+
+const ALNUM = /[\p{L}\p{N}]/u;
+
+/** Lower-cased letters and digits only, with the original offset of each kept unit. */
+function squeeze(s: string): { text: string; at: number[] } {
+  let text = "";
+  const at: number[] = [];
+  let off = 0;
+  for (const ch of s) {
+    if (ALNUM.test(ch)) {
+      const f = ch.normalize("NFKD").toLowerCase();
+      for (const u of f) if (ALNUM.test(u)) { text += u; at.push(off); }
+    }
+    off += ch.length;
+  }
+  return { text, at };
+}
+
+/** "bob.smith@example.com" → "bob dot smith at example dot com", the way people spell an address out. */
+const spoken = (v: string): string => v.replace(/@/g, " at ").replace(/\./g, " dot ");
+
+/**
+ * Where a contact, ID or secret shows up again in another spelling (FX-09): different separators
+ * ("4111.1111.1111.1111"), another letter case, line breaks, or an email spelled out. Compared on letters and digits
+ * only; a hit must start and end on a word boundary of the original text. Values shorter than 8 are skipped.
+ */
+export function respelledRanges(value: string, text: string): { start: number; end: number }[] {
+  const hay = squeeze(text);
+  const out: { start: number; end: number }[] = [];
+  const needles = new Set([squeeze(value).text, ...(value.includes("@") ? [squeeze(spoken(value)).text] : [])]);
+  for (const needle of needles) {
+    if (needle.length < 8) continue;
+    let from = 0;
+    for (;;) {
+      const i = hay.text.indexOf(needle, from);
+      if (i < 0) break;
+      from = i + 1;
+      const start = hay.at[i]!;
+      const last = hay.at[i + needle.length - 1]!;
+      const end = last + (text.codePointAt(last)! > 0xffff ? 2 : 1);
+      const before = start > 0 ? text[start - 1]! : " ";
+      const after = end < text.length ? text[end]! : " ";
+      if (ALNUM.test(before) || ALNUM.test(after)) continue;
+      if (!out.some((r) => r.start < end && start < r.end)) out.push({ start, end });
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/** Candidates for every re-spelled contact / ID / secret the rules already found, pointing at the original. */
+export function expandValueMentions(text: string, candidates: readonly Candidate[]): Candidate[] {
+  const taken = candidates.map((c) => c.span);
+  const out: Candidate[] = [];
+  for (const c of candidates) {
+    if (c.category !== "contact" && c.category !== "id" && c.category !== "secret") continue;
+    for (const span of respelledRanges(c.text, text)) {
+      if (taken.some((t) => spansOverlap(t, span))) continue;
+      const value = substringOf(text, span);
+      if (value === null) continue;
+      taken.push(span);
+      out.push({ span, text: value, category: c.category, subtype: c.subtype ?? null, detector: c.detector, confidence: "high", sameAs: c.text });
+    }
+  }
+  return out;
+}

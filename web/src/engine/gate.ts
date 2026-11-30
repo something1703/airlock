@@ -6,6 +6,7 @@ import { PlaceholderParser } from "./restore";
 import type { Replacement, SealDraft } from "./sealer";
 import { __createSealedText } from "./sealedInternal";
 import { sha256Hex } from "./sha256";
+import { respelledRanges } from "./mentions";
 import { entityTerms, nameParts, type Term } from "./terms";
 import { type Candidate, type EntityMap, type GateCheckId, type LegendLine, type PrivacyCategory, type SealedText, type TextSpan, ALL_GATE_CHECKS, mustNotEgress, renderLegendLine } from "./types";
 import { ADDRESS_SUBTYPES } from "./policy";
@@ -40,8 +41,9 @@ export class GateBlocked extends Error {
 const outboundOf = (text: string, legend: readonly LegendLine[]): string => (legend.length === 0 ? text : text + "\n\n" + legend.map(renderLegendLine).join("\n"));
 
 /** Canonical placeholder tokens replaced by spaces of equal length, so term/pattern searches never match inside our own tokens. */
-function maskPlaceholders(text: string): string {
-  return text.replace(/\[\[[A-Z]+_(?:[0-9]+|ME)\]\]/g, (m) => " ".repeat(m.length));
+function maskPlaceholders(text: string, known: ReadonlySet<string>): string {
+  // Only this draft's own placeholders are ours. Anything else shaped like one ("[[KUMAR_1]]") is ordinary text.
+  return text.replace(/\[\[([A-Z]+_(?:[0-9]+|ME))\]\]/g, (m, id: string) => (known.has(id) ? " ".repeat(m.length) : m));
 }
 
 function blocksPattern(c: Candidate): boolean {
@@ -103,7 +105,9 @@ export class EgressGate {
     });
 
     const terms = this.protectedTerms(entities, revealed);
-    const masked = maskPlaceholders(text);
+    const legendIds = new Set(legend.map((l) => l.placeholder));
+    const known = new Set<string>([...legendIds, ...entities.keys()]);
+    const masked = maskPlaceholders(text, known);
 
     // G1 / G2 — on the text and its homoglyph skeleton.
     for (const h of termHits(masked, terms, null)) hits.push(h);
@@ -113,9 +117,17 @@ export class EgressGate {
       if (blocksPattern(p) && !kept.has(fold(p.text))) hit("G3", p.category, p.span, null);
     }
 
+    // G3 — a sealed contact, ID or secret must not reappear in another spelling (separators, case, spelled out).
+    for (const e of entities.sorted()) {
+      if (!mustNotEgress(e.action) || (e.category !== "contact" && e.category !== "id" && e.category !== "secret")) continue;
+      if (e.vaultEntryId != null && revealed.has(e.vaultEntryId)) continue;
+      for (const form of e.surfaceForms) {
+        if (kept.has(fold(form))) continue;
+        for (const span of respelledRanges(form, masked)) hit("G3", e.category, span, null);
+      }
+    }
+
     // G4 — placeholders canonical and explained.
-    const legendIds = new Set(legend.map((l) => l.placeholder));
-    const known = new Set([...legendIds, ...entities.keys()]);
     const tokens = new PlaceholderParser(known).tokens(text);
     for (const t of tokens) {
       const explained = requireLegend ? legendIds.has(t.id) : entities.has(t.id);

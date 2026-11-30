@@ -2,7 +2,7 @@ import type { AppConfig } from "../core/appConfig";
 import type { PhoneAvailability, PhoneOnlyEngine } from "./engines";
 import { firstJsonObject, generalKey, LLMDetector, type LLMDetectionReport } from "./llmDetector";
 import { plausibleGeneral } from "./generaliser";
-import { expandNameMentions } from "./mentions";
+import { expandNameMentions, expandValueMentions } from "./mentions";
 import { merge, type Mention, type MergeResult } from "./merger";
 import { normalise, MAX_INPUT_UTF16, type NormalisedText } from "./normaliser";
 import type { PatternDetector } from "./patterns";
@@ -124,6 +124,7 @@ export class SealPipeline {
     const normalised = normalise(raw.slice(0, MAX_INPUT_UTF16));
     const text = normalised.text;
     const candidates = [...new VaultMatcher(this.vault).detect(text), ...this.patterns.detect(text)];
+    candidates.push(...expandValueMentions(text, candidates));
     const tRules = performance.now();
     timings.rulesMs = tRules - t0;
     progress({ kind: "rulesReady", preview: rulesPreview(text, candidates) });

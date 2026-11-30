@@ -22,6 +22,9 @@ const INVISIBLE = new Set<number>([
   0x2066, 0x2067, 0x2068, 0x2069, 0xfeff,
 ]);
 
+/** Every character Unicode says to render as nothing (fillers, tag characters, variation selectors, …). */
+const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
+
 const QUOTES: Record<number, string> = {
   0x2018: "'", 0x2019: "'", 0x201a: "'", 0x201b: "'", 0x2032: "'", 0x02bc: "'",
   0x201c: '"', 0x201d: '"', 0x201e: '"', 0x201f: '"', 0x2033: '"',
@@ -63,7 +66,7 @@ export function normalise(input: string): NormalisedText {
     let cleaned = "";
     for (const ch of segment) {
       const cp = ch.codePointAt(0) ?? 0;
-      if (INVISIBLE.has(cp)) continue;
+      if (INVISIBLE.has(cp) || DEFAULT_IGNORABLE.test(String.fromCodePoint(cp))) continue;
       cleaned += QUOTES[cp] ?? ch;
     }
     if (cleaned.length === 0) continue;
