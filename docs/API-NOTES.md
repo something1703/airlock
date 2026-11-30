@@ -189,3 +189,32 @@ What the seal's time is made of, and where the numbers stand. **Nothing here is 
 Two things that do **not** help, measured on 17 Nov: running prompts in parallel (the GPU serialises them) and `responseConstraint` (no speed-up).
 
 **Live check still to do** (needs desktop Chrome with Gemini Nano; fictional data only). Run `npm run dev` in `web/`, open `http://localhost:5173/?detect=v1` and then `?detect=v2` (the switch exists in dev builds only), pick **Help me with this**, seal the 77-word message, and read the **Timing** disclosure on Review. Do it twice per prompt (the first run after page load is cold). Record: time to Review, rows per stage, details protected, any name `detect.v2` misses that `detect.v1` finds, and the phrases it writes. Also try **Summarise**: the button should read "Answer on this device" and the answer should arrive with no Review screen. `detect_prompt_id` stays `detect.v1` until this is recorded here.
+
+## Porting the reference engine to Swift (30 Nov)
+
+The TypeScript engine (`web/src/engine/`) is the reference (`docs/13-FIX-PLAN.md` §0). Where Foundation or ICU behaves differently from JavaScript, the Swift engine copies JavaScript. `spec/fixtures/redteam.json` pins the result; a throwaway differential run of 15,000 random inputs (10,000 folded-search / name-part / re-spelling / pattern cases and 5,000 full seals with the gate verdict) found 0 mismatches after these changes.
+
+| Where | Foundation / ICU | JavaScript (what the Swift engine now does) |
+|-------|------------------|---------------------------------------------|
+| `FoldedSearch` | `.diacriticInsensitive` strips **every** combining mark, including Devanagari, Bengali and Tamil vowel signs, viramas and nuktas, so "राम" matched "रोम" and "रम" | Per code point: NFKD, drop only marks whose script is *Inherited* (Latin/Greek/Cyrillic accents, Arabic harakat), lower-case. Foundation's compare options are no longer used. The script test asks ICU (`\p{script=Inherited}`); the standard library has no script property |
+| `FoldedSearch.isBoundary` | `CharacterSet` lookups treated any surrogate half as "inside a word" | Decodes the code point; a word character is `[\p{L}\p{M}\p{N}]` |
+| Pattern packs (`JSRegex`) | ICU `\d` matches any decimal digit, `\w` / `\b` are Unicode-aware (no boundary between "नंबर" and "9"), `\s` lacks U+000B and U+FEFF, `.` also stops at U+0085 / U+000B / U+000C | Pack regexes are translated when compiled: ASCII `\d` / `\w` / `\b`, the ECMAScript `\s` set, `.` excluding only `\n \r U+2028 U+2029`. `MoneyBucketer` uses the same translation |
+| `PatternDetector.asciiDigits` | — | Every BMP decimal digit becomes its ASCII digit before the rules run (same UTF-16 length); the candidate's text is still the user's own |
+| `$` in a hand-written pattern | Also matches before a final line break | `\z` is used instead (`LLMDetector` duration / name-shape tests) |
+| Splitting and trimming (`JSText`) | `Character.isWhitespace`, `CharacterSet.whitespacesAndNewlines` | The ECMAScript whitespace set, by code point |
+| Sort order of name parts and gate terms | `String <` compares by Unicode scalar after normalisation; `Set` iteration is unordered | UTF-16 code-unit order (`JSText.precedes`); sets are sorted before use, so gate hits come out in a fixed order |
+| `Homoglyphs.skeleton` | Mapped per `Character` (grapheme), so a look-alike carrying a combining mark was skipped | Mapped per code point |
+
+Known, accepted differences:
+
+- **Case-insensitive rules** use ICU case folding; JavaScript `iu` uses simple case folding. They agree for the ASCII letters the packs use (both also fold `ſ` and the Kelvin sign).
+- **Decimal digits outside the BMP** (for example mathematical digits before NFKC) are left alone by `asciiDigits` in both engines. The normaliser's NFKC already turns the compatibility ones into ASCII.
+- **Unicode version**: general categories, NFKD and case mapping come from the OS; node's ICU may be newer or older for recently assigned characters.
+- **Apple-only detectors**: `NSDataDetector` and the NaturalLanguage tagger have no reference-engine equivalent and are off in every conformance test. Name mentions expanded from an NL-tagger hit keep `detector: .nl` and medium confidence (the reference engine has no such source).
+
+Observations about the TypeScript source (not changed):
+
+- `foldedSearch.ts` `ranges`: an accent that stays decomposed after the last matched letter ("Jose" + U+0301) is a word character, so the hit fails its end-boundary test. `docs/13-FIX-PLAN.md` FX-04 asks for the boundary to be tested after such a mark; it has no effect in the pipeline because the normaliser composes the text (NFKC) first. Ported as is.
+- `llmDetector.ts` `categoryOf`: the containment rules are tried in a fixed order, and `ADDRESS` (location) comes before `EMAIL` (contact), so a model label of `EMAIL ADDRESS` or `EMAIL_ADDRESS` is read as a **location**. The email rule normally finds the address first and wins the overlap, but the label mapping looks unintended. Ported as is.
+- `mentions.ts` `squeeze`: `at` gets one entry per kept code point while `text` is indexed in UTF-16 units, so offsets drift after a letter outside the BMP. Swift keeps the same arithmetic and drops a hit whose index falls outside `at` (JavaScript would read `undefined` there).
+- `terms.ts` `nameParts`: the run-together form joins every word of a detected name, including lower-case ones that were themselves rejected as parts ("My landlord" → "Mylandlord"). Harmless; ported as is.
