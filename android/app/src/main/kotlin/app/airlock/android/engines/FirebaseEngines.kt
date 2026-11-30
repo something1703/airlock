@@ -21,6 +21,9 @@ import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.RequestOptions
+import com.google.firebase.ai.type.Tool
+import app.airlock.core.GroundingSource
+import app.airlock.core.GroundingSupportRef
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.flow.Flow
@@ -88,6 +91,31 @@ class FirebaseModelCaller(app: FirebaseApp, private val config: AppConfig) : Mod
 
     override fun stream(mode: EngineMode, model: String, text: String, system: String?, maxOutputTokens: Int?): Flow<Piece> =
         model(mode, model, system, maxOutputTokens).generateContentStream(text).map { it.piece() }
+
+    /**
+     * Cloud only, with the Google Search tool (`Tool.googleSearch()`, firebase-ai 18.2.0). Built with the plain cloud
+     * `generativeModel` overload — no `OnDeviceConfig` — so there is no on-device provider at all for this call.
+     * Grounding metadata comes from the first candidate (docs/API-NOTES.md §6c).
+     */
+    override suspend fun grounded(model: String, text: String, maxOutputTokens: Int?): GroundedPiece {
+        val r = ai.generativeModel(
+            modelName = model,
+            generationConfig = maxOutputTokens?.let { n -> generationConfig { this.maxOutputTokens = n } },
+            tools = listOf(Tool.googleSearch()),
+            requestOptions = RequestOptions(timeoutInMillis = config.cloudTimeoutMs),
+        ).generateContent(text)
+        val meta = r.candidates.firstOrNull()?.groundingMetadata
+        val sources = meta?.groundingChunks.orEmpty().mapIndexedNotNull { i, c ->
+            val web = c.web ?: return@mapIndexedNotNull null
+            val uri = web.uri ?: return@mapIndexedNotNull null
+            GroundingSource(i, web.title ?: web.domain ?: "", uri)
+        }
+        val supports = meta?.groundingSupports.orEmpty().mapNotNull { s ->
+            val t = s.segment.text
+            if (t.isEmpty()) null else GroundingSupportRef(t, s.groundingChunkIndices)
+        }
+        return GroundedPiece(r.text ?: "", r.inferenceSource == InferenceSource.ON_DEVICE, sources, supports, meta?.searchEntryPoint?.renderedContent, meta?.webSearchQueries.orEmpty())
+    }
 
     /** Starts (or joins) the Gemini Nano download. Must follow a user action (the button in Onboarding/Settings). */
     fun download(): Flow<DownloadEvent> {

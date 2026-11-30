@@ -49,6 +49,9 @@ class AppConfig(remote: Map<String, String> = emptyMap()) {
     val modelCloudMax: String get() = string("model_cloud_max")
     /** Used when the planned cloud model stalls or is overloaded (503/429) before answering. */
     val modelCloudFallback: String get() = string("model_cloud_fallback")
+    /** Proof's search-grounded claim check. */
+    val modelCloudProof: String get() = string("model_cloud_proof").ifEmpty { modelCloudDeep }
+    val proofEnabled: Boolean get() = bool("feature_proof")
     val dialDefault: DialPreset get() = DialPreset.entries.firstOrNull { it.wire == string("dial_default") } ?: BALANCED
     /** Gemini Nano on Android has a ~4,000-token window, so chunks are smaller than on iOS or the web. */
     /** `detect.v1` (JSON) or `detect.v2` (short lines, FX-02). Anything else runs v1. */

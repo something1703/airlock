@@ -1,6 +1,8 @@
 package app.airlock.android.engines
 
 import app.airlock.core.AnswerQuality
+import app.airlock.core.ClaimCheckEngine
+import app.airlock.core.MockClaimCheckEngine
 import app.airlock.core.EngineChunk
 import app.airlock.core.EngineProvider
 import app.airlock.core.EngineResult
@@ -62,6 +64,11 @@ object DemoEngines {
                 else "{\"guesses\":[]}"
             }
             "title.v1" -> "Heater repair request"
+            // Proof: a short pause so the demo shows each step of the on-device scan.
+            "tactics.v1" -> {
+                if (pace) delay(700)
+                ProofSamples.demoTactics(text.substringAfter("<<<\n", "").substringBefore("\n>>>"))
+            }
             // A quick task answered on the device from the raw message (FX-02): plain text, no placeholders.
             "phone-local.v1" -> "- Your landlord hasn't fixed the heater yet.\n- You have already asked several times.\n- The next step is a firm, polite written request."
             else -> "{}"
@@ -72,6 +79,10 @@ object DemoEngines {
 
     private class Provider(override val phone: PhoneOnlyEngine, private val pace: Boolean) : EngineProvider {
         val engines = Route.entries.associateWith { DemoSealedEngine(it, pace) }
+        override val claimCheck: ClaimCheckEngine = MockClaimCheckEngine { sealed, ctx ->
+            if (pace) delay(900)
+            ProofSamples.demoClaimCheck(sealed.value, ctx)
+        }
         override fun sealed(route: Route, quality: AnswerQuality): SealedEngine = engines.getValue(route)
     }
 }

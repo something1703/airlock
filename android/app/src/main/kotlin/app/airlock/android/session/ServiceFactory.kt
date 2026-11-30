@@ -58,6 +58,7 @@ object ServiceFactory {
             availability = { engines.phone.availability() },
             download = { engines.caller.download() },
             warmUp = { engines.caller.warmUp() },
+            online = { isOnline(app) },
         )
     }
 

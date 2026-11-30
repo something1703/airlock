@@ -48,6 +48,13 @@ object AirlockIcons {
     val Arrow: ImageVector by lazy { icon("Arrow", "M5 12h14M13 6l6 6-6 6") }
     val Link: ImageVector by lazy { icon("Link", "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1", "M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1") }
     val Alert: ImageVector by lazy { icon("Alert", "M12 4 2.8 19.5h18.4Z", "M12 10v4.5M12 17v.2") }
+    val Proof: ImageVector by lazy { icon("Proof", "M4.0,10.5a6.5,6.5 0 1,0 13.0,0a6.5,6.5 0 1,0 -13.0,0", "m15.4 15.4 4.6 4.6", "m7.8 10.7 1.9 1.9 3.6-3.7") }
+    val Search: ImageVector by lazy { icon("Search", "M4.0,10.5a6.5,6.5 0 1,0 13.0,0a6.5,6.5 0 1,0 -13.0,0", "m15.4 15.4 4.6 4.6") }
+    val Flag: ImageVector by lazy { icon("Flag", "M5.5 21V4", "M5.5 4.5c3.8-2 6.2 1.6 10 0 1-.4 2-.5 3-.4v9.6c-1-.1-2 0-3 .4-3.8 1.6-6.2-2-10 0") }
+    /** Stop sign: an octagon with a bar ("Likely a scam"). */
+    val Stop: ImageVector by lazy { icon("Stop", "M8.3 3.5h7.4l4.8 4.8v7.4l-4.8 4.8H8.3l-4.8-4.8V8.3Z", "M8.5 12h7") }
+    val Share: ImageVector by lazy { icon("Share", "M12 15V3.5M8 7.5l4-4 4 4", "M8.5 10.5H7a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6.5a2 2 0 0 0-2-2h-1.5") }
+    val Copy: ImageVector by lazy { icon("Copy", "M10.5,8.5h7.0a2.0,2.0 0 0,1 2.0,2.0v7.0a2.0,2.0 0 0,1 -2.0,2.0h-7.0a2.0,2.0 0 0,1 -2.0,-2.0v-7.0a2.0,2.0 0 0,1 2.0,-2.0z", "M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5") }
     val Question: ImageVector by lazy { icon("Question", "M3.5,12.0a8.5,8.5 0 1,0 17.0,0a8.5,8.5 0 1,0 -17.0,0", "M9.6 9.6a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4M12 16.8v.2") }
 
     fun forCategory(c: PrivacyCategory): ImageVector = when (c) {

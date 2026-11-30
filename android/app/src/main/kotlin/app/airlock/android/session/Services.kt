@@ -55,4 +55,6 @@ class Services(
     val download: (() -> Flow<DownloadEvent>)? = null,
     /** Loads Gemini Nano before the first seal (live only). */
     val warmUp: (suspend () -> Unit)? = null,
+    /** Whether the phone reports a connection (Proof and private tools never start a cloud step when offline). */
+    val online: () -> Boolean = { true },
 )

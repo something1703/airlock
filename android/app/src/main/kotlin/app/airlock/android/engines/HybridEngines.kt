@@ -2,6 +2,12 @@ package app.airlock.android.engines
 
 import app.airlock.android.AppConfig
 import app.airlock.core.AnswerQuality
+import app.airlock.core.ClaimCheckEngine
+import app.airlock.core.ClaimContext
+import app.airlock.core.GroundedResult
+import app.airlock.core.GroundingSource
+import app.airlock.core.GroundingSupportRef
+import app.airlock.core.Proof
 import app.airlock.core.EngineChunk
 import app.airlock.core.EngineError
 import app.airlock.core.EngineErrorCode
@@ -32,6 +38,16 @@ import kotlinx.coroutines.withTimeout
 /** One piece of model output: delta text plus where it ran (from the SDK's `inferenceSource`). */
 data class Piece(val text: String, val onDevice: Boolean)
 
+/** A cloud answer grounded with Google Search, as plain data (the SDK's `GroundingMetadata` flattened). */
+data class GroundedPiece(
+    val text: String,
+    val onDevice: Boolean,
+    val sources: List<GroundingSource> = emptyList(),
+    val supports: List<GroundingSupportRef> = emptyList(),
+    val searchEntryPointHtml: String? = null,
+    val webSearchQueries: List<String> = emptyList(),
+)
+
 /**
  * The thin seam over Firebase AI Logic. [FirebaseModelCaller] is the only implementation that talks to the SDK;
  * tests script this interface to exercise routing, the fallback chain and the stream guards without a network.
@@ -48,6 +64,9 @@ interface ModelCaller {
 
     /** Streamed call on sealed text; each piece is a delta. */
     fun stream(mode: EngineMode, model: String, text: String, system: String?, maxOutputTokens: Int?): Flow<Piece>
+
+    /** One cloud-only call with the Google Search tool, on a rendered `claimcheck.v1` prompt (sealed claim + fixed words only). */
+    suspend fun grounded(model: String, text: String, maxOutputTokens: Int?): GroundedPiece = throw EngineError(EngineErrorCode.OTHER, "grounding-unsupported")
 }
 
 /**
@@ -62,6 +81,54 @@ class HybridEngines(
 ) : EngineProvider {
     override val phone: PhoneOnlyEngine = HybridPhoneEngine(caller, online)
     override fun sealed(route: Route, quality: AnswerQuality): SealedEngine = HybridSealedEngine(caller, config, prompts, Plans.planFor(route, config, quality), online)
+    override val claimCheck: ClaimCheckEngine = HybridClaimCheckEngine(caller, config, prompts, online)
+}
+
+/**
+ * Proof mode's claim check (`claimcheck.v1`): cloud only, with Google Search grounding — never on device, never a hybrid
+ * mode. Takes only [SealedText] plus fixed-vocabulary context (INV-1). Model chain: `model_cloud_proof`, then
+ * `model_cloud_fallback`, one retry each (a grounded request that gets 429 is usually a quota, not a blip).
+ */
+class HybridClaimCheckEngine(
+    private val caller: ModelCaller,
+    private val config: AppConfig,
+    private val prompts: PromptLibrary,
+    private val online: () -> Boolean,
+    private val retryDelayMs: Long = 500,
+) : ClaimCheckEngine {
+    override suspend fun check(sealedClaim: SealedText, context: ClaimContext): GroundedResult {
+        val text = Proof.claimCheckPrompt(prompts, sealedClaim, context)
+        var last: EngineError? = null
+        for (model in listOf(config.modelCloudProof, config.modelCloudFallback).distinct()) {
+            var attempt = 0
+            while (true) {
+                try {
+                    return once(model, text)
+                } catch (e: EngineError) {
+                    last = e
+                    if (!e.isTransientCloud) throw e
+                    if (attempt++ >= 1) break
+                    delay(retryDelayMs)
+                }
+            }
+        }
+        throw last ?: EngineError(EngineErrorCode.SERVICE_UNAVAILABLE)
+    }
+
+    private suspend fun once(model: String, text: String): GroundedResult {
+        val t0 = now()
+        val p = try {
+            withTimeout(config.cloudTimeoutMs) { caller.grounded(model, text, 1200) }
+        } catch (e: TimeoutCancellationException) {
+            throw EngineError(EngineErrorCode.SERVICE_UNAVAILABLE, "timeout")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw ErrorMapper.map(e, online)
+        }
+        if (p.onDevice) throw EngineError(EngineErrorCode.OTHER, "not-in-cloud")
+        return GroundedResult(p.text, model, now() - t0, p.sources, p.supports, p.searchEntryPointHtml?.takeIf { it.isNotBlank() }, p.webSearchQueries)
+    }
 }
 
 private fun now(): Double = System.nanoTime() / 1e6

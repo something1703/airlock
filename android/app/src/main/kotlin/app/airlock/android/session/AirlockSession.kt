@@ -36,6 +36,11 @@ import app.airlock.core.PhoneAvailability
 import app.airlock.core.PhonePrompt
 import app.airlock.core.PlaceholderId
 import app.airlock.core.PrivacyCategory
+import app.airlock.core.Proof
+import app.airlock.core.ProofDeps
+import app.airlock.core.ProofMode
+import app.airlock.core.ProofResult
+import app.airlock.core.ProofStage
 import app.airlock.core.Receipt
 import app.airlock.core.ReceiptLedger
 import app.airlock.core.RedTeam
@@ -65,7 +70,7 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.util.UUID
 
-enum class Screen { ONBOARDING, ASK, REVIEW, THREAD, LEDGER, VAULT, SETTINGS, EVIDENCE }
+enum class Screen { ONBOARDING, ASK, REVIEW, THREAD, PROOF, LEDGER, VAULT, SETTINGS, EVIDENCE }
 
 /** One conversation turn. User turns keep what was written locally; only `sealed` can ever be sent again. */
 sealed interface Turn {
@@ -129,6 +134,20 @@ data class Review(
     val needsAck: Boolean get() = rulesOnly && !acknowledged
 }
 
+/**
+ * Proof mode ("Is this a scam?"). Memory only: the raw message, red flags and Gemini's grounded findings are never
+ * written to storage or backed up.
+ */
+data class ProofState(
+    val raw: String,
+    val stage: ProofStage,
+    /** `System.nanoTime()` when the check started (elapsed timer). */
+    val startedAtNanos: Long,
+    val result: ProofResult?,
+    /** The check failed outright; nothing private was sent. */
+    val failed: Boolean = false,
+)
+
 /** F-25: "What could Gemini still guess?" for one conversation (memory only). */
 sealed interface GuessState {
     data object Asking : GuessState
@@ -158,6 +177,7 @@ data class State(
     val loaded: Boolean,
     /** F-25 results by conversation id. */
     val guesses: Map<String, GuessState> = emptyMap(),
+    val proof: ProofState? = null,
 )
 
 class AirlockSession(val services: Services, private val scope: CoroutineScope) {
@@ -263,11 +283,12 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
     }
 
     // MARK: Seal
-    private fun pipeline(): SealPipeline {
+    private fun sealSettings(): SealSettings {
         val c = services.config
-        val settings = SealSettings(dial = current.prefs.dial, chunkTokens = c.detectChunkTokens, today = Instant.now(), redTeamEnabled = c.redTeamEnabled, redTeamRounds = c.redTeamRounds, detectPromptId = c.detectPromptId)
-        return SealPipeline(services.engines.phone, services.patterns, current.vault, services.prompts, settings)
+        return SealSettings(dial = current.prefs.dial, chunkTokens = c.detectChunkTokens, today = Instant.now(), redTeamEnabled = c.redTeamEnabled, redTeamRounds = c.redTeamRounds, detectPromptId = c.detectPromptId)
     }
+
+    private fun pipeline(): SealPipeline = SealPipeline(services.engines.phone, services.patterns, current.vault, services.prompts, sealSettings())
 
     /** Whether a request would be answered on the device with no seal and no Review (FX-02). For the Ask button's label. */
     fun staysOnDevice(task: TaskKind, raw: String): Boolean =
@@ -691,6 +712,75 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
         }
     }
 
+    // MARK: Proof
+
+    private var proofRun = 0
+    private var proofThread = "proof"
+
+    private fun proofDeps() = ProofDeps(
+        phone = services.engines.phone, claimCheck = services.engines.claimCheck, patterns = services.patterns, vault = current.vault,
+        prompts = services.prompts, settings = sealSettings(), proofEnabled = services.config.proofEnabled, armorExpected = services.config.armorExpected,
+        online = services.online(), ledger = ledger, threadId = proofThread, maxTacticsInput = PROOF_MAX_INPUT,
+    )
+
+    private fun setProof(run: Int, f: (ProofState) -> ProofState) = set { s -> if (run == proofRun && s.proof != null) s.copy(proof = f(s.proof)) else s }
+
+    /**
+     * "Is this a scam?": red flags and claim sealing on the phone (INV-1, INV-3). It always stops before the cloud: the
+     * result is `AWAITING_CONFIRM` at most, and only [confirmProof] can send the sealed claims (FX-06).
+     */
+    suspend fun startProof(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty()) return
+        val run = ++proofRun
+        proofThread = "proof-" + UUID.randomUUID().toString()
+        set { it.copy(screen = Screen.PROOF, proof = ProofState(text, ProofStage.SCANNING, System.nanoTime(), null)) }
+        try {
+            val result = Proof.run(text, proofDeps()) { stage -> setProof(run) { it.copy(stage = stage) } }
+            setProof(run) { it.copy(result = result, stage = ProofStage.DONE) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            setProof(run) { it.copy(stage = ProofStage.DONE, failed = true) }
+        }
+    }
+
+    /**
+     * FX-06: the user has seen the sealed claims. `send = true` checks the ticked ones (`keep`, by claim text) with Gemini and
+     * Google Search; `send = false` keeps everything on this phone. Nothing reaches the cloud before this is called.
+     */
+    suspend fun confirmProof(send: Boolean, keep: Set<String>? = null) {
+        val p = current.proof ?: return
+        val prior = p.result ?: return
+        if (prior.mode != ProofMode.AWAITING_CONFIRM) return
+        val run = proofRun
+        if (send) setProof(run) { it.copy(stage = ProofStage.CHECKING, result = null) }
+        try {
+            val result = Proof.continueProof(prior, proofDeps(), send, keep)
+            setProof(run) { it.copy(result = result, stage = ProofStage.DONE) }
+        } catch (e: CancellationException) {
+            setProof(run) { it.copy(result = prior, stage = ProofStage.DONE) }
+            throw e
+        } catch (_: Exception) {
+            setProof(run) { it.copy(result = prior, stage = ProofStage.DONE, failed = true) }
+        }
+        set { it.copy(receipts = ledger.receipts) }
+    }
+
+    /** Back to the empty Proof screen (the previous check is discarded, not stored). */
+    fun resetProof() {
+        proofRun++
+        set { it.copy(proof = null) }
+    }
+
+    /** Opens Proof, optionally starting a check of text typed or shared into Ask. */
+    fun openProof(text: String? = null) {
+        if (!text.isNullOrBlank()) run { startProof(text) } else set { it.copy(screen = Screen.PROOF) }
+    }
+
+    /** The friendly family warning for the current verdict (fixed phrases only), or null. */
+    fun proofShareText(): String? = current.proof?.result?.let { Proof.shareWarning(it.verdict, it.flags, it.senderType) }
+
     // MARK: Ledger and data
     fun verifyChain(): ChainVerification {
         val chain = ledger.verify()
@@ -709,12 +799,18 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
         set {
             it.copy(
                 vault = emptyList(), threads = emptyList(), currentThreadId = null, review = null, chain = null, receipts = emptyList(), prefs = prefs,
-                screen = Screen.ONBOARDING, draft = "", draftFromShare = false, guesses = emptyMap(),
+                screen = Screen.ONBOARDING, draft = "", draftFromShare = false, guesses = emptyMap(), proof = null,
             )
         }
     }
 
     companion object {
+        /**
+         * Longest message `tactics.v1` reads on Android. Gemini Nano's window is smaller than Chrome's (docs/API-NOTES.md §6c),
+         * so this is below the web's 8,000; the pattern rules still read the whole message. Not yet measured on Nano hardware.
+         */
+        const val PROOF_MAX_INPUT = 6000
+
         /** Accepts a model title only if it is short, plain words, and free of placeholders. */
         fun cleanTitle(out: String): String? {
             val first = out.trim().split("\n").firstOrNull() ?: return null

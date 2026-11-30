@@ -99,6 +99,7 @@ fun AskScreen(session: AirlockSession, s: State) {
             )
             AirButton(stringResource(R.string.ask_sample), { session.setDraft(sample); session.warmUp() }, kind = ButtonKind.GHOST, icon = AirlockIcons.Sparkle)
         }
+        CheckScamButton(session, s.draft)
         if (s.threads.isNotEmpty()) {
             Card(Modifier.enter(1), padding = 16.dp) {
                 H2(stringResource(R.string.recent))

@@ -237,7 +237,7 @@ private fun highlightedPreview(found: RulesPreview, c: app.airlock.android.Airlo
 }
 
 @Composable
-private fun StepRow(label: String, done: Boolean, active: Boolean) {
+internal fun StepRow(label: String, done: Boolean, active: Boolean) {
     val c = LocalAirlock.current
     val still = reduceMotion()
     val a11y = when {
