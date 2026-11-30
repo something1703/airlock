@@ -45,6 +45,7 @@ struct AskView: View {
                 HStack(spacing: 10) { sealButton; sampleButton }
                 VStack(alignment: .leading, spacing: 10) { sealButton; sampleButton }
             }
+            CheckScamButton(session: session, text: text)
             recent.enter(2)
         }
         .navigationTitle(Text("Ask"))

@@ -8,11 +8,12 @@ import Foundation
 
 /// Top-level sections (iPhone tabs, Mac/iPad sidebar).
 enum AppSection: String, CaseIterable, Hashable, Sendable {
-    case ask, ledger, vault, settings
+    case ask, proof, ledger, vault, settings
 
     var title: String {
         switch self {
         case .ask: String(localized: "Ask")
+        case .proof: String(localized: "Proof")
         case .ledger: String(localized: "Ledger")
         case .vault: String(localized: "Vault")
         case .settings: String(localized: "Settings")
@@ -22,6 +23,7 @@ enum AppSection: String, CaseIterable, Hashable, Sendable {
     var glyph: Glyph {
         switch self {
         case .ask: .ask
+        case .proof: .proof
         case .ledger: .ledger
         case .vault: .vault
         case .settings: .settings

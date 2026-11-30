@@ -90,6 +90,7 @@ struct TabRoot: View {
     @ViewBuilder private func sectionView(_ s: AppSection) -> some View {
         switch s {
         case .ask: AskStack(session: session)
+        case .proof: NavigationStack { ProofView(session: session) }
         case .ledger: NavigationStack { LedgerView(session: session) }
         case .vault: NavigationStack { VaultView(session: session) }
         case .settings: NavigationStack { SettingsView(session: session) }
@@ -107,6 +108,7 @@ struct SplitRoot: View {
         } detail: {
             switch session.section {
             case .ask: AskStack(session: session)
+            case .proof: NavigationStack { ProofView(session: session) }
             case .ledger: NavigationStack { LedgerView(session: session) }
             case .vault: NavigationStack { VaultView(session: session) }
             case .settings: NavigationStack { SettingsView(session: session) }

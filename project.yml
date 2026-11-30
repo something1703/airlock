@@ -69,7 +69,7 @@ targets:
         "ENABLE_USER_SELECTED_FILES[sdk=macosx*]": readonly
     dependencies:
       - package: AirlockKit
-        products: [AirlockCore, AirlockDetect, AirlockSeal, AirlockRestore, AirlockLedger, AirlockPrompts, AirlockEngines, AirlockEngineMocks, AirlockRoute, AirlockStore]
+        products: [AirlockCore, AirlockDetect, AirlockSeal, AirlockRestore, AirlockLedger, AirlockPrompts, AirlockEngines, AirlockEngineMocks, AirlockRoute, AirlockStore, AirlockProof]
       - package: Firebase
         products: [FirebaseCore, FirebaseAppCheck, FirebaseAuth, FirebaseFirestore, FirebaseRemoteConfig, FirebaseFunctions]
     preBuildScripts:

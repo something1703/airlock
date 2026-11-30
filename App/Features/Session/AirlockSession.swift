@@ -1,6 +1,7 @@
 import AirlockCore
 import AirlockDetect
 import AirlockLedger
+import AirlockProof
 import AirlockRestore
 import AirlockRoute
 import AirlockSeal
@@ -51,14 +52,19 @@ final class AirlockSession {
     /// Settings opens "How Airlock is tested" once (demo screenshots); Settings clears it.
     var showEvidence = false
 
-    @ObservationIgnored private var ledger = ReceiptLedger()
+    /// Proof mode ("Is this a scam?"). Memory only: the message, red flags and Gemini's grounded findings are
+    /// never written to storage or synced (grounded results aren't cached — API-NOTES §2).
+    var proof: ProofState?
+    @ObservationIgnored var proofThread = "proof"
+
+    @ObservationIgnored var ledger = ReceiptLedger()
     @ObservationIgnored private var answers: AnswerService
     @ObservationIgnored private var reviewPipeline: SealPipeline?
     /// The red-team check still running behind a shown draft (FX-02); cancelled when the review goes away.
     @ObservationIgnored private var reviewLater: Task<SealResult, Never>?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let prefsKey: String
-    private static let log = Logger(subsystem: "app.airlock", category: "session")
+    static let log = Logger(subsystem: "app.airlock", category: "session")
 
     init(services: AppServices, defaults: UserDefaults = .standard) {
         self.services = services
@@ -740,6 +746,13 @@ final class AirlockSession {
 
     // MARK: Ledger
 
+    /// Publishes and saves the receipts after something was appended to the chain.
+    func syncReceipts() async {
+        receipts = await ledger.receipts
+        do { try await services.conversations.saveReceipts(receipts) } catch { Self.log.error("Receipt save failed") }
+        await refreshStats()
+    }
+
     func verifyChain() async {
         chain = await ledger.verify()
         chainRun += 1
@@ -764,6 +777,7 @@ final class AirlockSession {
         threads = []
         receipts = []
         review = nil
+        proof = nil
         chain = nil
         guesses = [:]
         focusedReceiptID = nil
@@ -852,6 +866,16 @@ final class AirlockSession {
         case "about":
             go(.settings)
             showAbout = true
+        case "proof": go(.proof)
+        case "proof-confirm":
+            // FX-06: sealed claims shown, nothing sent yet.
+            await startProof(ProofSamples.all[0].message)
+        case "proof-verdict":
+            await startProof(ProofSamples.all[0].message)
+            await confirmProof(send: true)
+        case "proof-kept":
+            await startProof(ProofSamples.all[0].message)
+            await confirmProof(send: false)
         case "vault": go(.vault)
         case "settings": go(.settings)
         case "evidence":

@@ -18,6 +18,8 @@ enum DemoEngines {
                     ? #"{"guesses":[{"attribute":"occupation","guess":"works night shifts at a hospital","evidence":"I work nights","confidence":"medium"}]}"#
                     : #"{"guesses":[]}"#
             case "title.v1": return "Broken heater repair"
+            // Proof: the sample's scripted red flags and claims, or the rule findings for any other message.
+            case "tactics.v1": return ProofSamples.demoTactics(for: chunk(of: text))
             // A quick task answered on the device from the raw message (FX-02): plain text, no placeholders.
             case "phone-local.v1":
                 return "- Your landlord hasn't fixed the heater yet.\n- You have already asked several times.\n- The next step is a firm, polite written request."
@@ -26,7 +28,12 @@ enum DemoEngines {
         }
         var sealed: [Route: any SealedEngine] = [:]
         for route in Route.allCases { sealed[route] = DemoSealedEngine(route: route) }
-        return MockEngines(phone: phone, sealed: sealed)
+        let search = MockSearchEngine { sealed, task in
+            // Long enough to see "Checking with Gemini and Google Search"; never reaches a network.
+            try? await Task.sleep(for: .milliseconds(900))
+            return ProofSamples.demoClaimCheck(sealed: sealed, task: task)
+        }
+        return MockEngines(phone: phone, sealed: sealed, search: search)
     }
 
     /// The user text inside a rendered `detect.v1` prompt (between `<<<` and `>>>`).

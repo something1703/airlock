@@ -27,6 +27,8 @@ struct AppServices: Sendable {
     let patterns: PatternDetector
     let engines: any EngineProvider
     let availability: @Sendable () async -> PhoneAvailability
+    /// Whether a cloud call can be started (always true for scripted engines).
+    let online: @Sendable () -> Bool
     let stores: AirlockStores
     let conversations: ConversationStore
     /// False when the Keychain key can't be created (e.g. an unsigned Mac build): data is then kept
@@ -55,7 +57,9 @@ struct AppServices: Sendable {
 
         let engines: any EngineProvider
         let availability: @Sendable () async -> PhoneAvailability
+        var online: @Sendable () -> Bool = { true }
         if mode == .live {
+            online = { Connectivity.shared.isOnline }
             let firebaseEngines = FirebaseEngines(config: config, prompts: prompts)
             engines = firebaseEngines
             availability = { firebaseEngines.phoneAvailability() }
@@ -83,6 +87,7 @@ struct AppServices: Sendable {
         let storeDir = persistent ? base : FileManager.default.temporaryDirectory.appendingPathComponent("airlock-\(UUID().uuidString)")
         return AppServices(
             mode: mode, config: config, prompts: prompts, patterns: patterns, engines: engines, availability: availability,
+            online: online,
             stores: AirlockStores(directory: storeDir.appendingPathComponent("store", isDirectory: true), keys: keys),
             conversations: ConversationStore(directory: storeDir.appendingPathComponent("conversations", isDirectory: true), keys: keys),
             persistent: persistent, demoScript: mode.isDemo ? DemoScript(arguments: arguments) : nil)
@@ -98,7 +103,7 @@ struct AppServices: Sendable {
         let patterns = (try? PatternDetector.bundled()) ?? PreviewFallback.patterns
         return AppServices(
             mode: .demo(noFirebase: false), config: config, prompts: prompts, patterns: patterns, engines: DemoEngines.make(latency: latency, phone: phone),
-            availability: { phone }, stores: AirlockStores(directory: dir.appendingPathComponent("store"), keys: keys),
+            availability: { phone }, online: { true }, stores: AirlockStores(directory: dir.appendingPathComponent("store"), keys: keys),
             conversations: ConversationStore(directory: dir.appendingPathComponent("conversations"), keys: keys), persistent: true, demoScript: nil)
     }
 }
