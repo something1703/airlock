@@ -166,6 +166,16 @@ func sealedMessage(_ text: String = "Hi [[PERSON_1]], the heater is still broken
 }
 
 @Suite struct ThreadTitlerTests {
+    @Test func fallbackTitlesNeverContainPlaceholders() {
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "Hi [[PERSON_1]], the heater at [[LOC_1]] has been broken") == "The heater has been broken")
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "[[PERSON_ME]]") == nil)
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "[[SECRET_1]] !!") == nil)
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "Dear team, my rent went up since [[DATE_1]] and I can't pay it all") == "My rent went up")
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "Meet me near [[LOC_1]]; bring the format [[ID_1]] wants") == "Meet me bring the format wants")
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "ok") == nil)
+        #expect(ThreadTitler.fallbackTitle(fromSealed: "Thanks") == "Thanks", "a lone greeting is kept")
+    }
+
     @Test func cleanAcceptsPlainShortTitles() {
         #expect(ThreadTitler.clean("Title: \"broken heater repair\"\n") == "Broken heater repair")
         #expect(ThreadTitler.clean("**Asking for a repair.**") == "Asking for a repair")
