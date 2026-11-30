@@ -1,4 +1,4 @@
-import { fold, ranges } from "./foldedSearch";
+import { fold, ranges, Prefolded } from "./foldedSearch";
 import { mixedScriptWords, skeleton } from "./homoglyphs";
 import { isNormalised } from "./normaliser";
 import type { PatternDetector } from "./patterns";
@@ -6,7 +6,7 @@ import { PlaceholderParser } from "./restore";
 import type { Replacement, SealDraft } from "./sealer";
 import { __createSealedText } from "./sealedInternal";
 import { sha256Hex } from "./sha256";
-import { respelledRanges } from "./mentions";
+import { respelledRanges, squeeze, type Squeezed } from "./mentions";
 import { entityTerms, nameParts, type Term } from "./terms";
 import { type Candidate, type EntityMap, type GateCheckId, type LegendLine, type PrivacyCategory, type SealedText, type TextSpan, ALL_GATE_CHECKS, mustNotEgress, renderLegendLine } from "./types";
 import { ADDRESS_SUBTYPES } from "./policy";
@@ -121,13 +121,14 @@ export class EgressGate {
       if (blocksPattern(p) && !kept.has(fold(p.text))) hit("G3", p.category, p.span, null);
     }
 
+    let squeezed: Squeezed | undefined;
     // G3 — a sealed contact, ID or secret must not reappear in another spelling (separators, case, spelled out).
     for (const e of entities.sorted()) {
       if (!mustNotEgress(e.action) || (e.category !== "contact" && e.category !== "id" && e.category !== "secret")) continue;
       if (e.vaultEntryId != null && revealed.has(e.vaultEntryId)) continue;
       for (const form of e.surfaceForms) {
         if (kept.has(fold(form))) continue;
-        for (const span of respelledRanges(form, masked)) hit("G3", e.category, span, null);
+        for (const span of respelledRanges(form, masked, (squeezed ??= squeeze(masked)))) hit("G3", e.category, span, null);
       }
     }
 
@@ -202,9 +203,10 @@ function termHits(text: string, terms: readonly Term[], legendIndex: number | nu
   const haystacks = sk === text ? [text] : [text, sk];
   const hits: GateHit[] = [];
   const seen = new Set<string>();
+  const folded = haystacks.map((h) => new Prefolded(h));
   for (const term of terms) {
-    for (const hay of haystacks) {
-      for (const span of ranges(term.text, hay, term.caseSensitive)) {
+    for (const [hi, hay] of haystacks.entries()) {
+      for (const span of ranges(term.text, hay, term.caseSensitive, folded[hi])) {
         const k = `${span.start}:${span.end}`;
         if (seen.has(k)) continue;
         seen.add(k);

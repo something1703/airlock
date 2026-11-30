@@ -66,6 +66,15 @@ export function isBoundary(text: string, index: number): boolean {
   return !WORD_CHAR.test(String.fromCodePoint(cp));
 }
 
+/** A haystack folded once, for callers that search it for many needles (the egress gate). */
+export class Prefolded {
+  private cs?: Folded;
+  private ci?: Folded;
+  constructor(readonly haystack: string) {}
+  sensitive(): Folded { return (this.cs ??= foldWithMap(this.haystack, true)); }
+  insensitive(): Folded { return (this.ci ??= foldWithMap(this.haystack, false)); }
+}
+
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
@@ -73,11 +82,13 @@ const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\
  * `caseSensitive` keeps diacritic/width folding but requires exact letter case (used by the
  * gate's name-token check so "Will" the name doesn't match "will" the verb).
  */
-export function ranges(needle: string, haystack: string, caseSensitive = false): TextSpan[] {
+export function ranges(needle: string, haystack: string, caseSensitive = false, prefolded?: Prefolded): TextSpan[] {
   const tokens = needle.trim().split(/\s+/u).filter((t) => t.length > 0).map((t) => fold(t, caseSensitive)).filter((t) => t.length > 0);
   if (tokens.length === 0) return [];
+  const f = prefolded ? (caseSensitive ? prefolded.sensitive() : prefolded.insensitive()) : foldWithMap(haystack, caseSensitive);
+  // Cheap reject before building a regex: the first token must occur at all.
+  if (!f.text.includes(tokens[0]!)) return [];
   const re = new RegExp(tokens.map(escapeRegExp).join("\\s+"), "gu");
-  const f = foldWithMap(haystack, caseSensitive);
   const results: TextSpan[] = [];
   let searchStart = 0;
   while (searchStart < f.text.length) {

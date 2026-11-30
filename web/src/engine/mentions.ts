@@ -40,7 +40,10 @@ export function expandNameMentions(text: string, candidates: readonly Candidate[
 const ALNUM = /[\p{L}\p{N}]/u;
 
 /** Lower-cased letters and digits only, with the original offset of each kept unit. */
-function squeeze(s: string): { text: string; at: number[] } {
+export interface Squeezed { text: string; at: number[] }
+
+/** Exported so a caller checking many values against one text squeezes it once. */
+export function squeeze(s: string): Squeezed {
   let text = "";
   const at: number[] = [];
   let off = 0;
@@ -62,8 +65,8 @@ const spoken = (v: string): string => v.replace(/@/g, " at ").replace(/\./g, " d
  * ("4111.1111.1111.1111"), another letter case, line breaks, or an email spelled out. Compared on letters and digits
  * only; a hit must start and end on a word boundary of the original text. Values shorter than 8 are skipped.
  */
-export function respelledRanges(value: string, text: string): { start: number; end: number }[] {
-  const hay = squeeze(text);
+export function respelledRanges(value: string, text: string, squeezed?: Squeezed): { start: number; end: number }[] {
+  const hay = squeezed ?? squeeze(text);
   const out: { start: number; end: number }[] = [];
   const needles = new Set([squeeze(value).text, ...(value.includes("@") ? [squeeze(spoken(value)).text] : [])]);
   for (const needle of needles) {
@@ -89,9 +92,10 @@ export function respelledRanges(value: string, text: string): { start: number; e
 export function expandValueMentions(text: string, candidates: readonly Candidate[]): Candidate[] {
   const taken = candidates.map((c) => c.span);
   const out: Candidate[] = [];
+  let hay: Squeezed | undefined;
   for (const c of candidates) {
     if (c.category !== "contact" && c.category !== "id" && c.category !== "secret") continue;
-    for (const span of respelledRanges(c.text, text)) {
+    for (const span of respelledRanges(c.text, text, (hay ??= squeeze(text)))) {
       if (taken.some((t) => spansOverlap(t, span))) continue;
       const value = substringOf(text, span);
       if (value === null) continue;
