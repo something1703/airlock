@@ -39,6 +39,7 @@ export function VaultScreen() {
           <input className="field" style={{ flex: 1 }} value={aliases} onChange={(e) => setAliases(e.target.value)} placeholder="Other ways you write it, comma-separated (e.g. Raj, Mr Patel)" aria-label="Aliases" />
           <button className="btn btn-primary" disabled={!name.trim()} onClick={() => void add()}><span className="row" style={{ gap: 6 }}><IconPlus size={16} /> Add</span></button>
         </div>
+        <div className="small">Add other ways you write this name, including in other scripts. A nickname or a spelling in another script can't be worked out from the name.</div>
       </div>
       <div className="card">
         {vault.length === 0 ? <div className="empty"><IconVault size={36} /><div>Nothing here yet.</div><div className="small">Add the names you never want to share — Airlock will catch them even if the on-device model misses one.</div></div> : (

@@ -281,6 +281,14 @@ export function ReviewScreen() {
           <span className="small">Gemini sees only the sealed version. Real names come back on your device.</span>
         </div>
       </div>
+
+      {sending && (
+        <div className="door" aria-hidden="true">
+          <div className="panel left" /><div className="panel right" />
+          <div className="ring" />
+          <div className="glyph"><Logo size={84} animated /><span>Sealed · leaving your device</span></div>
+        </div>
+      )}
     </div>
   );
 }
