@@ -50,8 +50,10 @@ extension SealDraft {
 ///   `[[ID]]`, generalise → a validated phrase; nothing else in the text changes,
 ///   except Strict money bucketing.
 /// - The legend has one line per placeholder present in the draft, sorted by id;
-///   `PERSON_ME` is "the user"; no legend line contains a surface form or pattern
-///   hit (falls back to a neutral per-category description).
+///   `PERSON_ME` is "the user"; a role is shown only when every word of it is in the
+///   shared role vocabulary; no legend line contains a surface form or pattern hit
+///   (falls back to a fixed description for the subtype, e.g. "an email address", or
+///   the category).
 public struct Sealer: Sendable {
     public let policy: PolicyEngine
     public let patterns: PatternDetector
@@ -87,7 +89,7 @@ public struct Sealer: Sendable {
                 }
             }
             if e.action == .keep, override != nil {
-                kept.formUnion(e.surfaceForms.map(FoldedSearch.fold))
+                kept.formUnion(e.surfaceForms.map { FoldedSearch.fold($0) })
                 if let vid = e.vaultEntryID, override?.revealThisTime == true { revealed.insert(vid) }
             }
             map.upsert(e)
@@ -155,9 +157,17 @@ public struct Sealer: Sendable {
     func legendDescription(for e: Entity, map: EntityMap) -> String {
         if e.id.isMe { return "the user" }
         if e.category == .secret { return "a secret the user should not share" }
-        if let hint = e.roleHint.map(Self.rewriteRole), passesMiniGate(hint, map: map) { return hint }
-        return Self.generic(e.category)
+        if let raw = e.roleHint, !raw.isEmpty, case let hint = Self.rewriteRole(raw), passesMiniGate(hint, map: map) { return hint }
+        return e.subtype.flatMap { Self.bySubtype[$0] } ?? Self.generic(e.category)
     }
+
+    /// Fixed legend lines by pattern subtype (FX-07), so the cloud can tell an email from a phone number.
+    static let bySubtype: [String: String] = [
+        "email": "an email address", "upi": "a payment ID", "phone": "a phone number", "url": "a web link", "handle": "a username or handle",
+        "card": "a card number", "iban": "a bank account number", "account": "a bank account number", "national_id": "an ID number",
+        "ssn": "an ID number", "passport": "a passport number", "plate": "a vehicle registration", "reference": "a reference number",
+        "postcode": "a postal code", "address": "an address", "unit": "a flat or unit number", "dob": "a date of birth",
+    ]
 
     /// "the writer's landlord" → "the user's landlord"; "my landlord" → "the user's landlord"; "me" → "the user".
     static func rewriteRole(_ raw: String) -> String {
@@ -177,8 +187,12 @@ public struct Sealer: Sendable {
         return s
     }
 
+    /// A role hint is only used if every word is in the shared role vocabulary (`PatternPacks/roles.json`, FX-07) —
+    /// so no free text from the model or a Vault entry reaches the cloud — and, as before, it names nobody and
+    /// matches no pattern.
     func passesMiniGate(_ hint: String, map: EntityMap) -> Bool {
-        guard !hint.isEmpty, hint.split(whereSeparator: \.isWhitespace).count <= 12, !hint.contains("[[") else { return false }
+        guard !hint.isEmpty, hint.split(whereSeparator: \.isWhitespace).count <= 6, !hint.contains("[[") else { return false }
+        guard RoleVocabulary.allows(hint) else { return false }
         for e in map.sorted {
             for form in e.surfaceForms where form.utf16.count >= 2 && FoldedSearch.contains(form, in: hint) { return false }
         }

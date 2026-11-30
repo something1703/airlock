@@ -14,8 +14,7 @@ public enum MoneyBucketer {
     private final class Box: @unchecked Sendable {
         let regex: NSRegularExpression?
         init() {
-            regex = try? NSRegularExpression(
-                pattern: #"(?<![\w.])([$€£₹])\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?!\d|,\d)"#)
+            regex = JSRegex.compile(#"(?<![\w.])([$€£₹])\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?!\d|,\d)"#)
         }
     }
 

@@ -50,7 +50,7 @@ public enum PatternError: Error, Sendable, Equatable {
 /// UTF-16 substring at `span`; results never overlap; when two rule hits
 /// overlap, the longer span wins, then the higher-priority category
 /// (`secret > id > contact > …`). Pure regex rules behave identically on every
-/// platform; `useDataDetectors` adds Apple's `NSDataDetector` phone/address
+/// platform (the packs' JavaScript regexes are translated for ICU by `JSRegex`); `useDataDetectors` adds Apple's `NSDataDetector` phone/address
 /// results on top (Apple-only recall boost, excluded from conformance fixtures).
 public struct PatternDetector: Sendable {
     private final class CompiledRule: @unchecked Sendable {
@@ -72,8 +72,8 @@ public struct PatternDetector: Sendable {
         var compiled: [CompiledRule] = []
         for pack in packs where !disabledPacks.contains(pack.id) {
             for rule in pack.rules {
-                let options: NSRegularExpression.Options = rule.caseInsensitive == true ? [.caseInsensitive] : []
-                guard let regex = try? NSRegularExpression(pattern: rule.regex, options: options) else {
+                // Pack regexes are written for JavaScript; `JSRegex` keeps `\b`, `\d`, `\w`, `\s` and `.` meaning the same under ICU.
+                guard let regex = JSRegex.compile(rule.regex, caseInsensitive: rule.caseInsensitive == true) else {
                     throw .badRegex(ruleID: rule.id)
                 }
                 var validator: (@Sendable (String) -> Bool)?
@@ -109,9 +109,14 @@ public struct PatternDetector: Sendable {
         try PatternDetector(packs: bundledPacks(), disabledPacks: disabledPacks, useDataDetectors: useDataDetectors)
     }
 
-    /// All candidates in `text` (which should already be normalised).
-    public func detect(in text: String) -> [Candidate] {
+    /// All candidates in `original` (which should already be normalised).
+    ///
+    /// Digits of any script are read as ASCII digits ("९८७६५४३२१०" is a phone number). The converted text has the
+    /// same UTF-16 length, so spans are unchanged, and each candidate's `text` is the user's own (FX-04).
+    public func detect(in original: String) -> [Candidate] {
+        let text = Self.asciiDigits(original)
         let ns = text as NSString
+        let originalNS = original as NSString
         let full = NSRange(location: 0, length: ns.length)
         var hits: [Candidate] = []
 
@@ -122,11 +127,10 @@ public struct PatternDetector: Sendable {
                 guard groupIndex < match.numberOfRanges else { continue }
                 var range = match.range(at: groupIndex)
                 guard range.location != NSNotFound, range.length > 0 else { continue }
-                var value = ns.substring(with: range)
+                let value = ns.substring(with: range)
 
                 if let validator = compiled.validator, !validator(value) {
                     guard rule.shrink == true, let shrunk = Self.shrinkToValid(value, validator) else { continue }
-                    value = shrunk
                     range = NSRange(location: range.location, length: (shrunk as NSString).length)
                 }
 
@@ -142,13 +146,27 @@ public struct PatternDetector: Sendable {
                 }
                 hits.append(
                     Candidate(
-                        span: TextSpan(range), text: value, category: rule.category, subtype: subtype,
+                        span: TextSpan(range), text: originalNS.substring(with: range), category: rule.category, subtype: subtype,
                         detector: .pattern, confidence: confidence))
             }
         }
 
-        if useDataDetectors { hits += dataDetectorHits(in: text) }
+        if useDataDetectors { hits += dataDetectorHits(in: original) }
         return Self.resolveOverlaps(hits)
+    }
+
+    /// Every BMP decimal digit → its ASCII digit (one UTF-16 unit each, so offsets hold).
+    static func asciiDigits(_ s: String) -> String {
+        guard s.utf16.contains(where: { $0 > 0x7F }) else { return s }
+        func isDigit(_ unit: UInt16) -> Bool { Unicode.Scalar(unit).map { $0.properties.generalCategory == .decimalNumber } ?? false }
+        var units = Array(s.utf16)
+        for i in units.indices where units[i] > 0x39 && isDigit(units[i]) {
+            // Unicode decimal digits come in runs of ten starting at a zero; find this one's value by walking back.
+            var v: UInt16 = 0
+            while v < 9, units[i] > v, isDigit(units[i] - v - 1) { v += 1 }
+            units[i] = 0x30 + v
+        }
+        return String(decoding: units, as: UTF16.self)
     }
 
     // MARK: - Internals

@@ -36,6 +36,9 @@ public struct MergeResult: Sendable {
 ///   inside LLM "Raj Patel" seals the whole name).
 /// - **Losers are never forgotten:** a dropped candidate's text becomes a surface
 ///   form of the same-category entity that beat it, so the gate still blocks it.
+/// - On an equal span the stricter subtype wins (`dob` over `date`, `address` over `place`), whichever
+///   detector found it.
+/// - A new mention made only of words of exactly one entity the thread already knows is that entity.
 /// - Coreference: exact folded match, LLM `same_as`, same Vault entry, or token
 ///   subset with exactly one candidate superset. A short form with several
 ///   possible supersets stays separate, at `.medium` confidence, and is reported in
@@ -60,7 +63,7 @@ public enum Merger {
         var span: TextSpan
         var text: String
         let category: PrivacyCategory
-        let subtype: String?
+        var subtype: String?
         let detector: DetectorID
         var confidence: Confidence
         let roleHint: String?
@@ -112,9 +115,17 @@ public enum Merger {
             }
             if let i = overlapping.first(where: { kept[$0].category == c.category }) {
                 kept[i].extraForms.insert(c.text)
+                // The stricter finding wins on the same span (FX-05): a pattern's plain "date" must not undo a model's "dob".
+                if kept[i].span == c.span, stricter(c.subtype, than: kept[i].subtype) { kept[i].subtype = c.subtype }
             }
         }
         return kept.sorted { $0.span < $1.span }
+    }
+
+    /// `dob` over `date`, an address-like subtype over `place`.
+    static func stricter(_ candidate: String?, than kept: String?) -> Bool {
+        if candidate == "dob", kept != "dob" { return true }
+        return candidate == "address" && (kept == "place" || kept == nil)
     }
 
     // MARK: - Clustering
@@ -227,6 +238,19 @@ public enum Merger {
 
     // MARK: - IDs and entities
 
+    /// A follow-up that mentions only part of a name the thread already knows ("what do i tell rajesh now?") is that
+    /// entity — when exactly one known entity of the category carries every word of the mention (FX-03).
+    static func partOfExisting(_ c: Cluster, in map: EntityMap) -> Entity? {
+        guard nameCategories.contains(c.category) || c.category == .location, c.vaultEntryID == nil, !c.tokens.isEmpty else { return nil }
+        let hits = map.sorted.filter { e in
+            guard e.category == c.category else { return false }
+            var words: Set<String> = []
+            for f in e.surfaceForms { words.formUnion(tokens(key(f, e.category))) }
+            return c.tokens.isSubset(of: words)
+        }
+        return hits.count == 1 ? hits[0] : nil
+    }
+
     static func assignIDs(_ clusters: [Cluster], existing: EntityMap, vault: [VaultEntry]) -> MergeResult {
         var map = existing
         var mentions: [Mention] = []
@@ -253,11 +277,12 @@ public enum Merger {
 
             // Reuse an existing entity when any surface form matches (stable ids across follow-ups).
             let foldedForms = Set(forms.map { key($0, c.category) })
-            let reuse = map.sorted.first { e in
-                e.category == c.category
-                    && (e.vaultEntryID != nil && e.vaultEntryID == c.vaultEntryID
-                        || !foldedForms.isDisjoint(with: e.surfaceForms.map { key($0, c.category) }))
-            }
+            let reuse =
+                map.sorted.first { e in
+                    e.category == c.category
+                        && (e.vaultEntryID != nil && e.vaultEntryID == c.vaultEntryID
+                            || !foldedForms.isDisjoint(with: e.surfaceForms.map { key($0, c.category) }))
+                } ?? partOfExisting(c, in: map)
             let id: PlaceholderID
             if var e = reuse {
                 id = e.id

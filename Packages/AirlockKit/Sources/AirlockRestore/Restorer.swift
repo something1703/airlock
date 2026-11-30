@@ -64,7 +64,7 @@ public struct StreamingRestorer: Sendable {
 
     public init(context: RestoreContext) {
         self.context = context
-        parser = PlaceholderParser(knownIDs: Set(context.entities.entities.keys))
+        parser = PlaceholderParser(knownIDs: Set(context.entities.entities.keys), bare: false)
         displayForms = Self.displayForms(for: context.entities)
     }
 
@@ -164,7 +164,7 @@ public struct StreamingRestorer: Sendable {
             let others = people.filter { $0.id != entity.id }
             let otherForms = Set(
                 others.flatMap { o in
-                    o.surfaceForms.map(FoldedSearch.fold) + o.canonical.split(separator: " ").map { FoldedSearch.fold(String($0)) }
+                    o.surfaceForms.map { FoldedSearch.fold($0) } + o.canonical.split(separator: " ").map { FoldedSearch.fold(String($0)) }
                 })
             let short =
                 entity.surfaceForms
