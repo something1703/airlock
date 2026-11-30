@@ -244,6 +244,8 @@ struct ReviewState: Sendable {
     var overrides: [PlaceholderID: UserOverride] = [:]
     var accepted: [Risk] = []
     var dismissed: Set<Int> = []
+    /// Rules-only mode: the user ticked "I've read this and it's safe to send" (FX-07).
+    var acknowledged = false
     /// Gate checks that blocked the last "Seal & send" (no values; INV-8).
     var blocked: [GateHit]?
     let startedAt: Date

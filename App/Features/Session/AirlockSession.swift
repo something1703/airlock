@@ -50,8 +50,6 @@ final class AirlockSession {
     var showAbout = false
     /// Settings opens "How Airlock is tested" once (demo screenshots); Settings clears it.
     var showEvidence = false
-    /// Review opens scrolled to its buttons (demo screenshots of Scrub & copy).
-    var revealReviewActions = false
 
     @ObservationIgnored private var ledger = ReceiptLedger()
     @ObservationIgnored private var answers: AnswerService
@@ -134,7 +132,17 @@ final class AirlockSession {
     var isReviewShowing: Bool { section == .ask && askPath.last == .review }
 
     /// Review is finished sealing and on screen (menu commands).
-    var canSealAndSend: Bool { isReviewShowing && review?.result != nil && review?.result?.redTeamPending != true }
+    var canSealAndSend: Bool { isReviewShowing && review?.result != nil && review?.result?.redTeamPending != true && !needsAcknowledgement }
+
+    /// Rules only (the on-device model wasn't available): names can't be found by rules, so the user has to
+    /// confirm they read the text before it can be sent or copied (FX-07).
+    var isRulesOnly: Bool {
+        review?.result?.reasons.contains { if case .phoneUnavailable = $0 { true } else { false } } == true
+    }
+
+    var needsAcknowledgement: Bool { isRulesOnly && review?.acknowledged != true }
+
+    func setAcknowledged(_ on: Bool) { review?.acknowledged = on }
 
     /// The on-device "what could still be guessed" check is still running behind the shown draft (FX-02); sending waits.
     var redTeamPending: Bool { review?.result?.redTeamPending == true }
@@ -310,17 +318,25 @@ final class AirlockSession {
         review?.progress = .done
         review?.result = staged.result
         review?.accepted = staged.result.acceptedRisks
-        // The red-team finishes while the user reads the draft (cards in Balanced, rewrites in Strict). Their chip edits are
-        // re-applied on top, together with the rewrites Strict applied.
+        // The red-team finishes while the user reads the draft; its rewrites arrive applied (FX-07). What the user changed
+        // meanwhile is kept: chip edits are re-applied on top, and "Protect this" marks keep their merge.
         guard let later = staged.later else { return }
         reviewLater = later
         let full = await later.value
-        guard let r = review, r.id == reviewID, r.result != nil else { return }
-        let accepted = r.accepted + full.acceptedRisks.filter { x in !r.accepted.contains { $0.id == x.id } }
-        let merged = await pipeline.reseal(full, overrides: r.overrides, acceptedRisks: accepted)
-        guard review?.id == reviewID else { return }
-        review?.result = merged
-        review?.accepted = accepted
+        // Joining hops to the pipeline; if the user changed something in that moment, join again with what is there now.
+        while true {
+            guard let r = review, r.id == reviewID, let current = r.result else { return }
+            let accepted = Self.accepted(r.accepted, adding: full.acceptedRisks, dismissed: r.dismissed)
+            let merged = await pipeline.join(full, onto: current, overrides: r.overrides, acceptedRisks: accepted)
+            guard let now = review, now.id == reviewID else { return }
+            if now.overrides == r.overrides, now.accepted.map(\.id) == r.accepted.map(\.id), now.dismissed == r.dismissed,
+                now.result?.candidates.count == current.candidates.count
+            {
+                review?.result = merged
+                review?.accepted = accepted
+                break
+            }
+        }
         reviewLater = nil
     }
 
@@ -349,6 +365,39 @@ final class AirlockSession {
         review?.dismissed.insert(risk.id)
     }
 
+    /// Undo a red-team rewrite Airlock applied by default (FX-07): the original wording goes back and the card is not shown again.
+    func undoRisk(_ risk: Risk) async {
+        guard let r = review else { return }
+        review?.dismissed.insert(risk.id)
+        await reseal(overrides: r.overrides, accepted: r.accepted.filter { $0.id != risk.id })
+    }
+
+    /// Rewrites that are in the draft right now (applied by default, or accepted from a card).
+    var appliedRisks: [Risk] { review?.accepted.filter { $0.suggestion != nil } ?? [] }
+
+    /// "Protect this": mark a phrase the detectors missed; every occurrence becomes a placeholder. No model call.
+    /// Returns false when the phrase isn't in the text.
+    @discardableResult
+    func protect(_ phrase: String, as category: PrivacyCategory) async -> Bool {
+        guard let r = review, let result = r.result, let pipeline = reviewPipeline else { return false }
+        guard let out = await pipeline.protect(result, phrase: phrase, as: category, overrides: r.overrides, acceptedRisks: r.accepted),
+            review?.id == r.id
+        else { return false }
+        // The red-team's late result landed while this ran: keep its outcome, with the mark on top.
+        if let now = review, let landed = now.result, !landed.redTeamPending, out.result.redTeamPending {
+            let accepted = Self.accepted(now.accepted, adding: landed.acceptedRisks, dismissed: now.dismissed)
+            let joined = await pipeline.join(landed, onto: out.result, overrides: out.overrides, acceptedRisks: accepted)
+            guard review?.id == r.id else { return false }
+            review?.result = joined
+            review?.accepted = accepted
+        } else {
+            review?.result = out.result
+        }
+        review?.overrides = out.overrides
+        review?.blocked = nil
+        return true
+    }
+
     var pendingRisks: [Risk] {
         guard let r = review, let result = r.result else { return [] }
         let accepted = Set(r.accepted.map(\.id))
@@ -361,12 +410,24 @@ final class AirlockSession {
 
     private func reseal(overrides: [PlaceholderID: UserOverride], accepted: [Risk]) async {
         guard let r = review, let result = r.result, let pipeline = reviewPipeline else { return }
-        let next = await pipeline.reseal(result, overrides: overrides, acceptedRisks: accepted)
-        guard review?.id == r.id else { return }
+        var next = await pipeline.reseal(result, overrides: overrides, acceptedRisks: accepted)
+        guard let now = review, now.id == r.id else { return }
+        var accepted = accepted
+        // The red-team's late result landed while this ran: keep its outcome, with this change on top.
+        if let landed = now.result, !landed.redTeamPending, next.redTeamPending {
+            accepted = Self.accepted(accepted, adding: landed.acceptedRisks, dismissed: now.dismissed)
+            next = await pipeline.join(landed, onto: next, overrides: overrides, acceptedRisks: accepted)
+            guard review?.id == r.id else { return }
+        }
         review?.result = next
         review?.overrides = overrides
         review?.accepted = accepted
         review?.blocked = nil
+    }
+
+    /// The user's accepted rewrites plus the ones the red-team applied, except any the user already undid.
+    private static func accepted(_ mine: [Risk], adding applied: [Risk], dismissed: Set<Int>) -> [Risk] {
+        mine + applied.filter { x in !dismissed.contains(x.id) && !mine.contains { $0.id == x.id } }
     }
 
     /// Whether "Seal & send" would pass the gate right now (for the disabled-with-reason state).
@@ -385,7 +446,7 @@ final class AirlockSession {
     /// Seal & send. Returns false if the gate blocked it.
     @discardableResult
     func send() async -> Bool {
-        guard let r = review, let result = r.result, !result.redTeamPending else { return false }
+        guard let r = review, let result = r.result, !result.redTeamPending, !needsAcknowledgement else { return false }
         let draft = result.draft
         let sealed: SealedText
         do {
@@ -428,7 +489,7 @@ final class AirlockSession {
     /// Returns the copied text, or nil if the gate blocked it.
     @discardableResult
     func copySealedVersion() async -> String? {
-        guard let r = review, r.threadID == nil, let result = r.result, !result.redTeamPending else { return nil }
+        guard let r = review, r.threadID == nil, let result = r.result, !result.redTeamPending, !needsAcknowledgement else { return nil }
         let draft = result.draft
         let sealed: SealedText
         do {
@@ -714,30 +775,9 @@ final class AirlockSession {
 
     // MARK: Helpers
 
-    /// First few words of the sealed text, placeholders turned into plain nouns (fallback title).
+    /// First few words of the sealed text with placeholders and a greeting dropped (the title until `title.v1` answers).
     static func title(from sealed: String) -> String {
-        let nouns = [
-            "PERSON": "someone", "ORG": "an organisation", "LOC": "a place", "CONTACT": "a contact", "ID": "an ID", "DATE": "a date",
-            "HEALTH": "a health detail", "SECRET": "a code",
-        ]
-        var s = sealed.replacingOccurrences(of: "[[PERSON_ME]]", with: "me")
-        if let re = try? NSRegularExpression(pattern: #"\[\[([A-Z]+)_\d+\]\]"#) {
-            let ns = s as NSString
-            var out = ""
-            var cursor = 0
-            for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
-                out += ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
-                out += nouns[ns.substring(with: m.range(at: 1))] ?? "something"
-                cursor = m.range.location + m.range.length
-            }
-            s = out + ns.substring(from: cursor)
-        }
-        let words = s.components(separatedBy: CharacterSet.letters.union(.decimalDigits).union(CharacterSet(charactersIn: "'")).inverted).filter { !$0.isEmpty }
-        var head = Array(words.prefix(7))
-        let weak: Set<String> = ["a", "an", "the", "at", "to", "of", "and", "or", "in", "on", "for", "with", "my", "your"]
-        while head.count > 1, let last = head.last, weak.contains(last.lowercased()) { head.removeLast() }
-        let t = head.joined(separator: " ")
-        return t.isEmpty ? String(localized: "Sealed request") : t.prefix(1).uppercased() + t.dropFirst()
+        ThreadTitler.fallbackTitle(fromSealed: sealed) ?? String(localized: "New conversation")
     }
 
     /// Sealed history for a follow-up: re-gated user turns and the model's own placeholder text.
@@ -798,8 +838,7 @@ final class AirlockSession {
             await send()
             if let id = threads.first?.id { await inferGuesses(id) }
         case "copy":
-            // F-27: Review with "Copy sealed version" (the screenshot shows the button).
-            revealReviewActions = true
+            // F-27: Review with "Copy sealed version" (the button is in the pinned bar).
             await startReview(Self.sample, task: .reply)
         case "copied":
             // F-27: just copied: the conversation waits for a pasted answer.

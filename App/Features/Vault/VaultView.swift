@@ -44,6 +44,10 @@ struct VaultView: View {
             TextField(String(localized: "Other ways you write it, comma-separated (e.g. Raj, Mr Patel)"), text: $aliases)
                 .textFieldStyle(AirlockFieldStyle())
                 .accessibilityLabel(Text("Aliases"))
+                .accessibilityHint(Text("Add other ways you write this name, including in other scripts."))
+            Text("Add other ways you write this name, including in other scripts.")
+                .font(.footnote).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
             Button {
                 Task { await add() }
             } label: {
