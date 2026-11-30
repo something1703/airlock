@@ -45,7 +45,7 @@ export function isRoleVocabulary(hint: string): boolean {
 
 /** Fixed legend lines by pattern subtype (FX-07), so the cloud can tell an email from a phone number. */
 const BY_SUBTYPE: Record<string, string> = {
-  email: "an email address", phone: "a phone number", url: "a web link", handle: "a username or handle",
+  email: "an email address", upi: "a payment ID", phone: "a phone number", url: "a web link", handle: "a username or handle",
   card: "a card number", iban: "a bank account number", account: "a bank account number", national_id: "an ID number", ssn: "an ID number",
   passport: "a passport number", plate: "a vehicle registration", reference: "a reference number", postcode: "a postal code",
   address: "an address", unit: "a flat or unit number", dob: "a date of birth",

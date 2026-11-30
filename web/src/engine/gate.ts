@@ -41,9 +41,13 @@ export class GateBlocked extends Error {
 const outboundOf = (text: string, legend: readonly LegendLine[]): string => (legend.length === 0 ? text : text + "\n\n" + legend.map(renderLegendLine).join("\n"));
 
 /** Canonical placeholder tokens replaced by spaces of equal length, so term/pattern searches never match inside our own tokens. */
+/** A sealed placeholder becomes quote marks of the same length: a boundary for every rule and never a value, so a
+ *  "password is …" rule can't re-fire on the next word after its secret was sealed (UX-13). */
+const MASK = '"';
+
 function maskPlaceholders(text: string, known: ReadonlySet<string>): string {
   // Only this draft's own placeholders are ours. Anything else shaped like one ("[[KUMAR_1]]") is ordinary text.
-  return text.replace(/\[\[([A-Z]+_(?:[0-9]+|ME))\]\]/g, (m, id: string) => (known.has(id) ? " ".repeat(m.length) : m));
+  return text.replace(/\[\[([A-Z]+_(?:[0-9]+|ME))\]\]/g, (m, id: string) => (known.has(id) ? MASK.repeat(m.length) : m));
 }
 
 function blocksPattern(c: Candidate): boolean {

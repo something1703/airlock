@@ -18,22 +18,7 @@ async function expectSealed([, raw, needles, opts]: Case): Promise<void> {
 }
 
 /** Cases still open. Remove an id here when its fix lands. */
-const OPEN: ReadonlySet<string> = new Set([
-  "PR-05 title in the model's span",
-  "PR-05 name across a line break",
-  "PR-05 double space in the model's span",
-  "PR-05 diacritics dropped by the model",
-  "PR-08 UPI ID",
-  "PR-08 URL without scheme",
-  "PR-08 lower-case PAN",
-  "PR-08 Indian PIN code",
-  "PR-08 date of birth in words",
-  "PR-08 OTP without a trigger word",
-  "PR-08 password after 'pass is'",
-  "PR-08 JWT header",
-  "PR-09 accented email local part",
-  "PR-09 URL userinfo password",
-]);
+const OPEN: ReadonlySet<string> = new Set<string>([]);
 
 /** Registers each case as open (`it.fails`) or fixed (`it`). */
 function cases(list: readonly Case[], open: ReadonlySet<string> = OPEN): void {
@@ -183,12 +168,12 @@ describe("PR-14 remaining gate gaps", () => {
 });
 
 describe("UX-13 inputs that trap the user", () => {
-  it.fails("UX-13 a password followed by an ordinary word can be sent", async () => {
+  it("UX-13 a password followed by an ordinary word can be sent", async () => {
     const r = await seal("My password is hunter2 which I set last week.", { items: [] });
     expect(r.blocked).toBe(false);
     expect(r.outbound).not.toContain("hunter2");
   });
-  it.fails("UX-13 a postal code is a place, not a secret", async () => {
+  it("UX-13 a postal code is a place, not a secret", async () => {
     const r = await seal("PIN code 342001", { items: [] });
     expect(r.outbound).not.toMatch(/SECRET_/);
   });

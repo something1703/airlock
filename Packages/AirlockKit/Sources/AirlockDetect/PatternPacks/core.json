@@ -7,7 +7,7 @@
       "category": "contact",
       "subtype": "email",
       "confidence": "high",
-      "regex": "(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}"
+      "regex": "(?<![\\p{L}\\p{N}._%+-])[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}-]+(?:\\.[\\p{L}\\p{N}-]+)*\\.\\p{L}{2,}"
     },
     {
       "id": "url",
@@ -15,7 +15,7 @@
       "subtype": "url",
       "confidence": "high",
       "validator": "url_identifying",
-      "regex": "\\b(?:https?://|www\\.)[^\\s<>\"'()\\[\\]]*[^\\s<>\"'()\\[\\].,;:!?]"
+      "regex": "\\b(?:[Hh][Tt][Tt][Pp][Ss]?://|[Ww][Ww][Ww]\\.)[^\\s<>\"'()\\[\\]]*[^\\s<>\"'()\\[\\].,;:!?]"
     },
     {
       "id": "handle",
@@ -23,6 +23,38 @@
       "subtype": "handle",
       "confidence": "high",
       "regex": "(?<![A-Za-z0-9._%+@/-])@[A-Za-z0-9_][A-Za-z0-9_.]{0,28}[A-Za-z0-9_]"
+    },
+    {
+      "id": "upi",
+      "category": "contact",
+      "subtype": "upi",
+      "confidence": "high",
+      "regex": "(?<![\\p{L}\\p{N}._-])[A-Za-z0-9._-]{2,}@(?:ok(?:hdfcbank|icici|sbi|axis)|ybl|ibl|axl|upi|paytm|apl|sbi|hdfcbank|icici|axisbank|kotak|yesbank|pnb|barodampay|airtel|jio|fbl|idfcbank|indus|ptyes|ptsbi|pthdfc|ptaxis|freecharge|naviaxis|jupiteraxis|slice|superyes)\\b"
+    },
+    {
+      "id": "url_bare",
+      "category": "contact",
+      "subtype": "url",
+      "confidence": "high",
+      "validator": "url_identifying",
+      "caseInsensitive": true,
+      "regex": "(?<![\\p{L}\\p{N}@./-])(?:[a-z0-9-]+\\.)+(?:com|org|net|in|io|co|me|dev|app|edu|gov|uk|us|de|fr|ca|au)/[^\\s<>\"'()\\[\\]]*[^\\s<>\"'()\\[\\].,;:!?]"
+    },
+    {
+      "id": "handle_named",
+      "category": "contact",
+      "subtype": "handle",
+      "confidence": "medium",
+      "caseInsensitive": true,
+      "group": 1,
+      "regex": "\\b(?:insta|instagram|twitter|telegram|snapchat|discord|reddit|tiktok|github|linkedin)(?: handle| id| username| user)?(?: is|:)? @?((?=[A-Za-z0-9.#-]*[0-9_.#])[A-Za-z0-9_.#-]{3,30}[A-Za-z0-9_])"
+    },
+    {
+      "id": "handle_reddit",
+      "category": "contact",
+      "subtype": "handle",
+      "confidence": "high",
+      "regex": "(?<![A-Za-z0-9/])u/[A-Za-z0-9_-]{3,20}\\b"
     },
     {
       "id": "phone",
@@ -38,7 +70,7 @@
       "subtype": "card",
       "confidence": "high",
       "validator": "card",
-      "regex": "(?<![\\d-])\\d(?:[ -]?\\d){12,18}(?![\\d-])"
+      "regex": "(?<![\\d-])\\d(?:[ ./_\\n-]?\\d){12,18}(?![\\d-])"
     },
     {
       "id": "iban",
@@ -127,7 +159,7 @@
       "category": "secret",
       "subtype": "otp",
       "confidence": "high",
-      "regex": "\\b\\d{4,8}\\b",
+      "regex": "(?<![Pp][Ii][Nn] [Cc]ode )(?<![Pp]incode )(?<![Pp]ostal code )\\b\\d{4,8}\\b",
       "context": {
         "words": [
           "code",
@@ -139,10 +171,16 @@
           "one time",
           "security code",
           "2fa",
-          "authentication"
+          "authentication",
+          "log in",
+          "login",
+          "sign in",
+          "verify",
+          "to verify",
+          "to log"
         ],
         "before": 5,
-        "after": 3,
+        "after": 5,
         "required": true
       }
     },
@@ -154,6 +192,38 @@
       "caseInsensitive": true,
       "group": 1,
       "regex": "\\b(?:password|passwd|pwd|passcode)\\s*(?:is|was|:|=|-)\\s*[\"']?([^\\s\"']{4,64})"
+    },
+    {
+      "id": "url_credentials",
+      "category": "secret",
+      "subtype": "password",
+      "confidence": "high",
+      "regex": "\\b[A-Za-z][A-Za-z0-9+.-]*://[^\\s/@:]+:[^\\s/@]+@[^\\s<>\"']+"
+    },
+    {
+      "id": "password_short",
+      "category": "secret",
+      "subtype": "password",
+      "confidence": "high",
+      "caseInsensitive": true,
+      "group": 1,
+      "regex": "\\b(?:pass|pw|passphrase)\\s*(?:is|:|=)\\s*[\"']?((?=[^\\s\"']*[0-9!@#$%^&*])[^\\s\"']{4,64})"
+    },
+    {
+      "id": "seed_phrase",
+      "category": "secret",
+      "subtype": "password",
+      "confidence": "high",
+      "caseInsensitive": true,
+      "group": 1,
+      "regex": "\\b(?:seed|recovery) phrase\\s*(?:is|:)\\s*((?:[a-z]+ ){11,23}[a-z]+)"
+    },
+    {
+      "id": "jwt",
+      "category": "secret",
+      "subtype": "token",
+      "confidence": "high",
+      "regex": "\\beyJ[A-Za-z0-9_-]{5,}\\.eyJ[A-Za-z0-9_-]{5,}\\.[A-Za-z0-9_-]{5,}"
     },
     {
       "id": "api_key",
@@ -183,9 +253,11 @@
           "date of birth",
           "birthday",
           "birth date",
-          "birthdate"
+          "birthdate",
+          "born on",
+          "born in"
         ],
-        "before": 5,
+        "before": 12,
         "after": 0,
         "required": false,
         "subtype": "dob",
@@ -206,9 +278,11 @@
           "date of birth",
           "birthday",
           "birth date",
-          "birthdate"
+          "birthdate",
+          "born on",
+          "born in"
         ],
-        "before": 5,
+        "before": 12,
         "after": 0,
         "required": false,
         "subtype": "dob",
@@ -229,15 +303,17 @@
           "date of birth",
           "birthday",
           "birth date",
-          "birthdate"
+          "birthdate",
+          "born on",
+          "born in"
         ],
-        "before": 5,
+        "before": 12,
         "after": 0,
         "required": false,
         "subtype": "dob",
         "confidence": "high"
       },
-      "regex": "\\b\\d{1,2}(?:st|nd|rd|th)? (?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?,? \\d{4}\\b"
+      "regex": "\\b\\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?,? \\d{4}\\b"
     },
     {
       "id": "date_month_day",
@@ -252,9 +328,11 @@
           "date of birth",
           "birthday",
           "birth date",
-          "birthdate"
+          "birthdate",
+          "born on",
+          "born in"
         ],
-        "before": 5,
+        "before": 12,
         "after": 0,
         "required": false,
         "subtype": "dob",
@@ -274,7 +352,7 @@
       "category": "location",
       "subtype": "unit",
       "confidence": "medium",
-      "regex": "\\b(?:Apt|Apartment|Unit|Suite|Flat)\\.? ?#?\\d+[A-Za-z]?\\b"
+      "regex": "\\b(?:Apt|Apartment|Unit|Suite|Flat|H\\.? ?No|House No|Plot No|Flat No|Door No)\\.? ?#?\\d+[A-Za-z]?(?:[-/]\\d*[A-Za-z]?)?\\b"
     },
     {
       "id": "uk_postcode",
@@ -311,6 +389,45 @@
         "after": 0,
         "required": true
       }
+    },
+    {
+      "id": "birth_year",
+      "category": "date",
+      "subtype": "dob",
+      "confidence": "high",
+      "regex": "\\b(?:19|20)\\d{2}\\b",
+      "context": {
+        "words": [
+          "born",
+          "born in",
+          "born on",
+          "birth"
+        ],
+        "before": 4,
+        "after": 0,
+        "required": true
+      }
+    },
+    {
+      "id": "age_years",
+      "category": "date",
+      "subtype": "dob",
+      "confidence": "medium",
+      "regex": "\\b\\d{1,3}[- ]year[- ]old\\b"
+    },
+    {
+      "id": "coordinates",
+      "category": "location",
+      "subtype": "address",
+      "confidence": "high",
+      "regex": "(?<![\\d.])-?\\d{1,3}\\.\\d{4,},\\s?-?\\d{1,3}\\.\\d{4,}(?![\\d.])"
+    },
+    {
+      "id": "mac_address",
+      "category": "id",
+      "subtype": "reference",
+      "confidence": "high",
+      "regex": "\\b[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\\b"
     }
   ]
 }
