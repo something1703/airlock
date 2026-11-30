@@ -182,6 +182,32 @@ class PipelineTest {
         assertFalse(RedTeam.isValidSuggestion("an office near Harbor View", "the office at the old mill", map, patterns))
     }
 
+    @Test fun suggestionKeepsTheSubjectAndDoesNotEndTheSentence() {
+        val map = EntityMap(listOf(raj, org))
+        assertTrue(RedTeam.isValidSuggestion("I work irregular hours", "I work nights at the mill", map, patterns))
+        assertFalse(RedTeam.isValidSuggestion("She works irregular hours", "I work nights at the mill", map, patterns))
+        assertFalse(RedTeam.isValidSuggestion("Works irregular hours", "my work nights at the mill", map, patterns))
+        assertTrue(RedTeam.isValidSuggestion("My shifts vary", "my work nights at the mill", map, patterns))
+        assertFalse(RedTeam.isValidSuggestion("works irregular hours.", "works nights at the mill", map, patterns))
+        assertTrue(RedTeam.isValidSuggestion("works irregular hours.", "works nights at the mill.", map, patterns))
+    }
+
+    @Test fun placeholderPlusOneWordAndRepeatedGuessesAreDropped() {
+        fun g(guess: String, evidence: String) = Guess(RiskAttribute.LOCATION, guess, evidence, Confidence.HIGH)
+        val text = "The heater at [[LOC_1]] is broken and the night nurse at [[ORG_1]] is tired."
+        assertEquals(emptyList(), RedTeam.filterGuesses(listOf(g("lives in a flat", "the heater at [[LOC_1]]")), text))
+        assertEquals(listOf("the night nurse at [[ORG_1]]"), RedTeam.filterGuesses(listOf(g("is a nurse", "the night nurse at [[ORG_1]]")), text).map { it.evidence })
+        val two = RedTeam.filterGuesses(listOf(g("is a nurse", "night nurse"), g("Is A Nurse", "broken and the night nurse")), text)
+        assertEquals(listOf("night nurse"), two.map { it.evidence })
+    }
+
+    @Test fun afterArticleDropsTheReplacementsOwnArticle() {
+        assertEquals("an organisation", Sealer.afterArticle("I work at Acme", 10, "an organisation"))
+        assertEquals("organisation", Sealer.afterArticle("I work at the Acme", 14, "an organisation"))
+        assertEquals("organisation", Sealer.afterArticle("my Acme", 3, "The organisation"))
+        assertEquals("an organisation", Sealer.afterArticle("Then Acme", 5, "an organisation"))
+    }
+
     @Test fun strictAutoAppliesOverTwoRounds() = runTest {
         val (rt, phone) = team(
             { n -> if (n == 0) guesses(Triple("location", "near the old mill", "high")) else guesses(Triple("occupation", "the only night nurse", "high")) },
@@ -402,7 +428,7 @@ class PipelineTest {
         assertEquals(listOf("the night nurse at a large hospital"), RedTeam.filterGuesses(listOf(g("x", "the night nurse at a large hospital")), text, soft).map { it.evidence })
         // At most three per round, strongest first.
         val many = RedTeam.filterGuesses(
-            listOf(g("x", "the help", Confidence.MEDIUM), g("x", "night nurse"), g("x", "was hard"), g("x", "large hospital"), g("x", "Monday again")), text,
+            listOf(g("a", "the help", Confidence.MEDIUM), g("b", "night nurse"), g("c", "was hard"), g("d", "large hospital"), g("e", "Monday again")), text,
         )
         assertEquals(3, RedTeam.MAX_RISKS_PER_ROUND)
         assertEquals(listOf("night nurse", "was hard", "large hospital"), many.map { it.evidence })

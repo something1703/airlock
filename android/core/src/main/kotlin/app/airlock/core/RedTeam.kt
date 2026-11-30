@@ -114,6 +114,12 @@ class RedTeam(val phone: PhoneOnlyEngine, val prompts: PromptLibrary, val patter
                 "works? (?:for|at|in) (?:an? |the )?(?:company|business|organi[sz]ation|team|office|job))\\b",
             ignoreCase = true,
         )
+        private val FUNCTION_WORDS = setOf(
+            "the", "and", "for", "with", "that", "this", "says", "said", "told", "from", "has", "have", "had", "was", "were", "are",
+            "you", "your", "his", "her", "hers", "their", "our", "mrs", "miss", "too", "also", "out", "not",
+        )
+        private val LEAD_WORDS = listOf("i", "my", "we", "our", "he", "she", "they", "his", "her", "their", "you", "your")
+        private val LEAD_WORD = Js.pattern("^(${LEAD_WORDS.joinToString("|")})\\b", ignoreCase = true)
         private val TOKEN = Regex("\\[\\[[A-Z]+_(?:[0-9]+|ME)\\]\\]")
 
         private fun placeholderSpans(text: String): List<TextSpan> = TOKEN.findAll(text).map { TextSpan(it.range.first, it.range.last + 1) }.toList()
@@ -153,6 +159,18 @@ class RedTeam(val phone: PhoneOnlyEngine, val prompts: PromptLibrary, val patter
             if (tokensIn(rewrite) != tokensIn(evidence)) return false
             val r = Js.trim(maskTokens(rewrite))
             if (r.isEmpty()) return false
+            // A rewrite of "I work nights" must still start with "I": changing the subject breaks the sentence around it.
+            val trimmedEvidence = Js.trim(evidence)
+            val trimmedRewrite = Js.trim(rewrite)
+            val lead = LEAD_WORD.matcher(trimmedEvidence)
+            if (lead.find()) {
+                // The word as written may be a case variant (even "ſhe"); compare it to the rewrite through its ASCII form.
+                val written = lead.group(1)
+                val word = LEAD_WORDS.first { Js.pattern("^$it$", ignoreCase = true).matcher(written).find() }
+                if (!Js.pattern("^$word\\b", ignoreCase = true).matcher(trimmedRewrite).find()) return false
+            }
+            // ...and it must not end a sentence the evidence didn't end.
+            if (trimmedRewrite.isNotEmpty() && trimmedRewrite.last() in ".!?" && !(trimmedEvidence.isNotEmpty() && trimmedEvidence.last() in ".!?")) return false
             return Generaliser.validateRewrite(r, Js.trim(maskTokens(evidence)), entities, patterns)
         }
 
@@ -194,6 +212,7 @@ class RedTeam(val phone: PhoneOnlyEngine, val prompts: PromptLibrary, val patter
          */
         fun filterGuesses(guesses: List<Guess>, text: String, softened: List<TextSpan> = emptyList()): List<Guess> {
             val seen = HashSet<String>()
+            val seenGuess = HashSet<String>()
             val kept = ArrayList<Guess>()
             for (g in guesses) {
                 if (g.confidence.rank < Confidence.MEDIUM.rank) continue
@@ -208,6 +227,12 @@ class RedTeam(val phone: PhoneOnlyEngine, val prompts: PromptLibrary, val patter
                     val sentenceStart = before.isEmpty() || before.last() in ".!?:"
                     if (words[0] == words[0].lowercase() || sentenceStart) continue
                 }
+                // Evidence that is a placeholder plus one ordinary word says nothing new: the identifying part is already sealed.
+                val content = words.filter { w ->
+                    Js.codePointLength(w) >= 3 && Js.codePoints(w.lowercase()).filter { Js.isL(it.codePointAt(0)) }.joinToString("") !in FUNCTION_WORDS
+                }
+                if (tokensIn(asWritten).isNotEmpty() && content.size <= 1) continue
+                if (!seenGuess.add(FoldedSearch.fold(g.guess))) continue
                 val covered = softened.sumOf { maxOf(0, minOf(it.end, span.end) - maxOf(it.start, span.start)) }
                 if (covered * 2 > span.end - span.start) continue
                 if (!seen.add(asWritten)) continue
