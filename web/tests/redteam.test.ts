@@ -20,8 +20,6 @@ async function expectSealed([, raw, needles, opts]: Case): Promise<void> {
 /** Cases still open. Remove an id here when its fix lands. */
 const OPEN: ReadonlySet<string> = new Set([
   "PR-14 dotless i look-alike",
-  "PR-04 Devanagari Vault name",
-  "PR-04 Devanagari model name, later parts",
   "PR-05 title in the model's span",
   "PR-05 name across a line break",
   "PR-05 double space in the model's span",
@@ -30,7 +28,6 @@ const OPEN: ReadonlySet<string> = new Set([
   "PR-08 spelled-out email",
   "PR-08 SSN with en dashes",
   "PR-08 lower-case IBAN",
-  "PR-08 Devanagari digits phone",
   "PR-08 UPI ID",
   "PR-08 URL without scheme",
   "PR-08 lower-case PAN",

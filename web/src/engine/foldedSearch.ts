@@ -10,7 +10,6 @@ import type { TextSpan } from "./types";
  */
 
 const WORD_CHAR = /[\p{L}\p{M}\p{N}]/u;
-const MARK = /\p{M}/gu;
 
 /** Lowercased (unless `keepCase`), diacritic-stripped, width-folded form. */
 export function fold(s: string, keepCase = false): string {
@@ -19,8 +18,12 @@ export function fold(s: string, keepCase = false): string {
   return out;
 }
 
+/** Accents (script "Inherited": combining diacritics, Arabic harakat) are dropped. Marks that belong to a script — the vowel signs, viramas and nuktas of Devanagari, Bengali, Tamil and other Indic scripts — are letters and stay (FX-04). */
+const MARK = /\p{M}/gu;
+const INHERITED = /\p{Script=Inherited}/u;
+
 function foldChar(ch: string, keepCase: boolean): string {
-  const n = ch.normalize("NFKD").replace(MARK, "");
+  const n = ch.normalize("NFKD").replace(MARK, (m) => (INHERITED.test(m) ? "" : m));
   return keepCase ? n : n.toLowerCase();
 }
 
