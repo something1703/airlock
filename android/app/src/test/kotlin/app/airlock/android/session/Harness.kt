@@ -30,8 +30,9 @@ object Harness {
         prefs: Prefs = Prefs(DialPreset.BALANCED, AnswerPreference.BEST, onboarded = true),
         config: AppConfig = AppConfig(),
         availability: PhoneAvailability = PhoneAvailability.AVAILABLE,
+        sync: app.airlock.core.SealedSync? = null,
     ): Services = Services(
-        config, PromptLibrary(), PatternDetector(), engines, stores, MemoryPrefsStore(prefs), AppMode.DEMO, DemoReason.REQUESTED, availability = { availability },
+        config, PromptLibrary(), PatternDetector(), engines, stores, MemoryPrefsStore(prefs), AppMode.DEMO, DemoReason.REQUESTED, availability = { availability }, sync = sync,
     )
 
     val VAULT = listOf(

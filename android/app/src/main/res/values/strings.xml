@@ -584,6 +584,9 @@
     <string name="pref_auto">Automatic</string>
     <string name="pref_phone">This phone only</string>
     <string name="pref_best">Best answer</string>
+    <string name="backup_title">Back up sealed history</string>
+    <string name="backup_body">Only the sealed version of requests that already went to Gemini is backed up: placeholders and receipts, exactly what Gemini saw. Real names, your original words and on-device answers never leave this phone.</string>
+    <string name="backup_demo">Demo mode: nothing is uploaded.</string>
     <string name="settings_pref_note">Automatic answers quick tasks on this phone and sends harder ones, sealed, to Gemini. With “This phone only”, nothing is ever sent.</string>
     <string name="settings_honest_title">What Airlock does and doesn’t do</string>
     <string name="settings_honest">Airlock hides who you are, not what happened. It finds names, places, contact details and IDs on your phone and replaces them before anything is sent. Detection isn’t perfect, so you always see exactly what leaves. Airlock helps you understand and prepare; it doesn’t give legal, medical or financial advice.</string>

@@ -64,4 +64,6 @@ class Services(
     val warmUp: (suspend () -> Unit)? = null,
     /** Whether the phone reports a connection (Proof and private tools never start a cloud step when offline). */
     val online: () -> Boolean = { true },
+    /** Sealed-history backup (Firestore live, in memory in demo; null when it is off, so Settings hides the switch). */
+    val sync: app.airlock.core.SealedSync? = null,
 )

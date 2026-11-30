@@ -32,6 +32,7 @@ import app.airlock.android.LocalAirlock
 import app.airlock.android.R
 import app.airlock.android.session.AirlockSession
 import app.airlock.android.session.AppMode
+import app.airlock.android.ui.AirSwitch
 import app.airlock.android.session.Screen
 import app.airlock.android.session.State
 import app.airlock.android.ui.AirButton
@@ -153,6 +154,7 @@ fun SettingsScreen(session: AirlockSession, s: State) {
             Small(stringResource(R.string.settings_pref_note))
         }
         PrivateToolsSettings(session, s, Modifier.enter(2))
+        if (session.services.sync != null) BackupCard(session, s, Modifier.enter(2))
         EvidenceLink({ session.go(Screen.EVIDENCE) }, Modifier.enter(2))
         Card(Modifier.enter(3)) {
             H2(stringResource(R.string.settings_honest_title))
@@ -169,6 +171,21 @@ fun SettingsScreen(session: AirlockSession, s: State) {
                     AirButton(stringResource(R.string.cancel), { confirm = false }, kind = ButtonKind.GHOST)
                 } else AirButton(stringResource(R.string.settings_delete_button), { confirm = true }, kind = ButtonKind.DANGER)
             }
+        }
+    }
+}
+
+/** F-52: the sealed-history backup switch. Same promise as the web: only what already went to Gemini, as Gemini saw it. */
+@Composable
+private fun BackupCard(session: AirlockSession, s: State, modifier: Modifier = Modifier) {
+    Card(modifier) {
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                H2(stringResource(R.string.backup_title))
+                Small(stringResource(R.string.backup_body))
+                if (session.services.mode == AppMode.DEMO) Small(stringResource(R.string.backup_demo))
+            }
+            AirSwitch(s.prefs.backup, { session.setPrefs { it.copy(backup = !it.backup) } }, stringResource(R.string.backup_title))
         }
     }
 }

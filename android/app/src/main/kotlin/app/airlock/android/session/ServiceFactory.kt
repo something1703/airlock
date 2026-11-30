@@ -9,6 +9,8 @@ import app.airlock.android.engines.FirebaseEngines
 import app.airlock.android.store.AirlockStores
 import app.airlock.android.store.AndroidKeystoreKeyProvider
 import app.airlock.android.store.EncryptedStore
+import app.airlock.android.sync.FirestoreSync
+import app.airlock.android.sync.MemorySync
 import app.airlock.core.AnswerPreference
 import app.airlock.core.DialPreset
 import app.airlock.core.PatternDetector
@@ -48,6 +50,7 @@ object ServiceFactory {
                 config, PromptLibrary(config.promptOverridesJson), PatternDetector(disabled = config.disabledPatternPacks), DemoEngines.provider(),
                 stores, prefs, AppMode.DEMO, if (demoRequested) DemoReason.REQUESTED else DemoReason.NO_FIREBASE,
                 availability = { PhoneAvailability.AVAILABLE },
+                sync = if (config.syncEnabled) MemorySync() else null,
             )
         }
         val config = AppConfig(loadRemoteConfig())
@@ -59,6 +62,7 @@ object ServiceFactory {
             download = { engines.caller.download() },
             warmUp = { engines.caller.warmUp() },
             online = { isOnline(app) },
+            sync = if (config.syncEnabled) FirestoreSync(FirebaseApp.getInstance()) else null,
         )
     }
 

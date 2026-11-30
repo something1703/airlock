@@ -2,6 +2,7 @@
 // `state` and calls these methods; nothing here touches a view.
 package app.airlock.android.session
 
+import app.airlock.android.BuildConfig
 import app.airlock.android.engines.DownloadEvent
 import app.airlock.android.store.StoredOutcome
 import app.airlock.android.store.StoredSealed
@@ -79,6 +80,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.util.UUID
 
@@ -605,7 +607,31 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
         stream(threadId, sealed, r.task, entities, history, result.sealMs)
         if (isNew) nameThread(threadId, sealed)
         persistThread(threadId)
+        backup(threadId)
         return true
+    }
+
+    // MARK: Sealed-history backup (F-52)
+
+    /**
+     * Backs up the sealed side of a conversation ([Backup.batch]). Best effort and never awaited by the UI: it runs in the
+     * session scope, gives up after 30 s (Firestore keeps an unsent write queued), and any failure is ignored because the
+     * conversation is saved on the device regardless.
+     */
+    private fun backup(threadId: String) {
+        val sync = services.sync ?: return
+        if (!current.prefs.backup) return
+        val thread = current.threads.firstOrNull { it.id == threadId } ?: return
+        val batch = Backup.batch(thread, current.prefs.dial, "android-${BuildConfig.VERSION_NAME}") ?: return
+        scope.launch {
+            try {
+                withTimeoutOrNull(BACKUP_TIMEOUT_MS) { sync.push(batch) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Best effort.
+            }
+        }
     }
 
     /**
@@ -808,6 +834,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
     /** Deletes a conversation, its entity map and captures. Its receipts stay: the chain must stay verifiable. */
     fun deleteThread(id: String) {
         dropConsents(id)
+        services.sync?.let { sync -> scope.launch { runCatching { sync.deleteThread(id) } } }
         runCatching { services.stores.deleteThread(id) }
         set { s ->
             s.copy(threads = s.threads.filter { it.id != id }, guesses = s.guesses - id).let {
@@ -896,6 +923,8 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
 
     /** Settings → Delete everything: Vault, conversations, entity maps, captures, receipts and the key itself. */
     fun deleteEverything() {
+        // The cloud copy goes too (best effort; what the rules let the owner delete). Started before the local wipe.
+        services.sync?.let { sync -> scope.launch { runCatching { sync.deleteAll() } } }
         for (c in current.consents) answerConsent(c.id, ConsentDecision.DENY)
         calendarData = null
         services.stores.deleteEverything()
@@ -916,6 +945,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
          * so this is below the web's 8,000; the pattern rules still read the whole message. Not yet measured on Nano hardware.
          */
         const val PROOF_MAX_INPUT = 6000
+        const val BACKUP_TIMEOUT_MS = 30_000L
 
         /** Accepts a model title only if it is short, plain words, and free of placeholders. */
         fun cleanTitle(out: String): String? {
