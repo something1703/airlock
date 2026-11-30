@@ -98,6 +98,17 @@ TypeScript's `[.!?\n:]$` can only see `.`, `!`, `?` or `:`.
 
 Not ported: `proof.ts` (FX-06). Android has no Proof screen or engine yet.
 
+## Live re-check fixes (`wp/fx-live-fixes`)
+
+Ported from `54e587c`: `signature` rule in `core.json` (copied by Gradle; it compiles through `Js.pattern` unchanged: `\p{Lu}`/`\p{Ll}`,
+a negative lookahead, `$` as `\z`); `Sealer` uses a model rewrite only for non-location entities that pass `plausibleGeneral` and
+`validateRewrite`, and `Sealer.afterArticle` drops a generalised phrase's own article after "the/a/an/my/…"; `ladderDefault` says
+"a certain place" below level 3; `RedTeam.isValidSuggestion` keeps the evidence's leading pronoun and sentence end, and
+`filterGuesses` drops placeholder-plus-one-word evidence (`FUNCTION_WORDS`) and repeated guesses (by folded text).
+The TypeScript builds `^${lead}\b` from the matched word; Kotlin maps that word back to its ASCII alternative first because
+`Js.pattern` rejects non-ASCII letters in case-insensitive sources (the two are equivalent under `iu` folding, e.g. "ſhe").
+`spec/fixtures/redteam.json` (53 cases) passes.
+
 ## Known, accepted differences
 
 - **Unicode version**: JDK 21 implements Unicode 15.0, while node/ICU are newer. `\p{…}` categories, scripts, NFKC/NFKD,

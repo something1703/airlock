@@ -61,7 +61,10 @@ class Sealer(val policy: PolicyEngine, val patterns: PatternDetector, val today:
             val action = e.action
             if (action is Action.Generalise) {
                 val r = rewrites[id]
-                e = e.copy(generalisedText = if (r != null && Generaliser.validateRewrite(r, e.canonical, map, patterns)) r else Generaliser.ladderDefault(e, action.level, today))
+                // A place is never described by the model, and other rewrites must fit the sentence (plausibleGeneral).
+                val usable = r != null && e.category != PrivacyCategory.LOCATION && Generaliser.plausibleGeneral(r, e.canonical) &&
+                    Generaliser.validateRewrite(r, e.canonical, map, patterns)
+                e = e.copy(generalisedText = if (usable) r else Generaliser.ladderDefault(e, action.level, today))
             }
             if (e.action == Action.Keep && override != null) {
                 for (f in e.surfaceForms) kept.add(FoldedSearch.fold(f))
@@ -77,7 +80,7 @@ class Sealer(val policy: PolicyEngine, val patterns: PatternDetector, val today:
                 Action.Keep -> {}
                 Action.Placeholder -> edits.add(Edit(m.span, Placeholders.token(e.id), e.id, ReplacementKind.PLACEHOLDER))
                 Action.Block -> edits.add(Edit(m.span, Placeholders.token(e.id), e.id, ReplacementKind.BLOCKED))
-                is Action.Generalise -> edits.add(Edit(m.span, e.generalisedText ?: "something", e.id, ReplacementKind.GENERALISED))
+                is Action.Generalise -> edits.add(Edit(m.span, afterArticle(text.text, m.span.start, e.generalisedText ?: "something"), e.id, ReplacementKind.GENERALISED))
             }
         }
         if (policy.bucketsMoney) {
@@ -139,6 +142,15 @@ class Sealer(val policy: PolicyEngine, val patterns: PatternDetector, val today:
     }
 
     companion object {
+        private val ARTICLE_BEFORE = Js.pattern("(?:^|[^\\p{L}])(?:the|a|an|my|our|his|her|their|this|that) $", ignoreCase = true)
+        private val LEADING_ARTICLE = Js.pattern("^(?:the|a|an) ", ignoreCase = true)
+
+        /** "at the Jewel-Osco" + "an organisation" → "at the organisation", not "at the an organisation". */
+        fun afterArticle(text: String, start: Int, replacement: String): String {
+            if (!ARTICLE_BEFORE.matcher(text.substring(maxOf(0, start - 8), start)).find()) return replacement
+            val m = LEADING_ARTICLE.matcher(replacement)
+            return if (m.find()) replacement.substring(m.end()) else replacement
+        }
         private val GENERIC = mapOf(
             PrivacyCategory.PERSON to "a person mentioned in the message",
             PrivacyCategory.ORG to "an organisation mentioned in the message",
