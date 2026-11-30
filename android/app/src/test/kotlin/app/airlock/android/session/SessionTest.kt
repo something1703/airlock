@@ -234,6 +234,38 @@ class SessionTest {
         assertTrue(s.send())
     }
 
+    @Test fun reviewOpensWithARulesOnlyDraftWhileTheModelReadsAndNothingCanBeSentCopiedToggledOrProtected() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val demo = DemoEngines.phone(pace = false)
+        val phone = MockPhoneEngine { id, text ->
+            if (id.startsWith("detect")) gate.await()
+            demo.respond(app.airlock.core.PhonePrompt(id, text), app.airlock.core.ANALYSIS_OPTIONS).text
+        }
+        val (svc, rec) = services(phone)
+        val s = session(svc, backgroundScope)
+        val job = launch { s.startReview(SAMPLE, TaskKind.Help) }
+        val early = s.state.first { it.review?.result?.modelPending == true }.review!!.result!!
+        // The rules-only draft already hides the Vault names and the phone number.
+        for (raw in listOf("Raj", "Maya", "312-555")) assertFalse(early.draft.text.contains(raw), "draft hides $raw")
+        assertTrue(early.requiresReview && early.reasons.isEmpty())
+        // While pending, nothing can be sent, copied, toggled or protected.
+        val raj = early.draft.entities.sorted().first { it.canonical == "Raj Patel" }
+        s.toggleEntity(raj.id)
+        assertFalse(s.protect("heater", PrivacyCategory.LOCATION))
+        assertNull(s.scrubAndCopy())
+        assertFalse(s.send())
+        assertEquals(early.draft.text, s.current.review!!.result!!.draft.text)
+        assertEquals(Screen.REVIEW, s.current.screen)
+        assertTrue(s.ledger.receipts.isEmpty() && rec.sent.isEmpty())
+        // The full result replaces it.
+        gate.complete(Unit)
+        job.join()
+        val full = s.current.review!!.result!!
+        assertFalse(full.modelPending)
+        for (raw in RAW) assertFalse(full.draft.text.contains(raw), "full draft hides $raw")
+        assertTrue(s.send())
+    }
+
     @Test fun withoutTheOnDeviceModelSealingFallsBackToRulesAndForcesReview() = runTest {
         val phone = MockPhoneEngine.answering("{}", PhoneAvailability.UNAVAILABLE)
         val (svc, rec) = services(phone)

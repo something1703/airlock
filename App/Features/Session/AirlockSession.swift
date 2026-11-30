@@ -147,7 +147,9 @@ final class AirlockSession {
     var isReviewShowing: Bool { section == .ask && askPath.last == .review }
 
     /// Review is finished sealing and on screen (menu commands).
-    var canSealAndSend: Bool { isReviewShowing && review?.result != nil && review?.result?.redTeamPending != true && !needsAcknowledgement }
+    var canSealAndSend: Bool {
+        isReviewShowing && review?.result != nil && review?.result?.redTeamPending != true && !modelPending && !needsAcknowledgement
+    }
 
     /// Rules only (the on-device model wasn't available): names can't be found by rules, so the user has to
     /// confirm they read the text before it can be sent or copied (FX-07).
@@ -161,6 +163,10 @@ final class AirlockSession {
 
     /// The on-device "what could still be guessed" check is still running behind the shown draft (FX-02); sending waits.
     var redTeamPending: Bool { review?.result?.redTeamPending == true }
+
+    /// Review shows the rules-only draft while the on-device model is still reading (FX-02). It is read-only: sending, copying,
+    /// chip toggles and "Protect this" wait for the model's result, which replaces the draft.
+    var modelPending: Bool { review?.result?.modelPending == true }
 
     /// Scrub & copy is offered for a new request only (a follow-up belongs to its conversation).
     var canCopySealed: Bool { canSealAndSend && review?.threadID == nil }
@@ -324,7 +330,13 @@ final class AirlockSession {
         let staged = await pipeline.runStaged(rawText, existing: existing) { [weak self] p in
             Task { @MainActor in
                 guard self?.review?.id == reviewID else { return }
-                if case .rulesReady(let preview) = p { self?.review?.found = preview } else { self?.review?.progress = p }
+                switch p {
+                case .rulesReady(let preview): self?.review?.found = preview
+                case .rulesDraft(let draft):
+                    // Review opens now with what the Vault and rules caught; the model's result replaces it. Never over a landed result.
+                    if self?.review?.result == nil { self?.review?.result = draft }
+                default: self?.review?.progress = p
+                }
             }
         }
         guard review?.id == reviewID else {
@@ -356,6 +368,13 @@ final class AirlockSession {
         reviewLater = nil
     }
 
+    /// Previews only: show Review on a ready-made state (e.g. the rules-only draft while the model reads).
+    func showReviewForPreview(_ state: ReviewState) {
+        review = state
+        section = .ask
+        askPath = [.review]
+    }
+
     func cancelReview() {
         let threadID = review?.threadID
         reviewLater?.cancel()
@@ -366,7 +385,7 @@ final class AirlockSession {
 
     /// Chip / switch: send as written ↔ protect. Vault entries get an explicit "reveal this time".
     func toggleEntity(_ id: PlaceholderID) async {
-        guard let r = review, let e = r.result?.draft.entities[id], e.category != .secret else { return }
+        guard let r = review, r.result?.modelPending != true, let e = r.result?.draft.entities[id], e.category != .secret else { return }
         var overrides = r.overrides
         overrides[id] = e.action == .keep ? UserOverride(action: .placeholder) : UserOverride(action: .keep, revealThisTime: e.vaultEntryID != nil)
         await reseal(overrides: overrides, accepted: r.accepted)
@@ -395,7 +414,7 @@ final class AirlockSession {
     /// Returns false when the phrase isn't in the text.
     @discardableResult
     func protect(_ phrase: String, as category: PrivacyCategory) async -> Bool {
-        guard let r = review, let result = r.result, let pipeline = reviewPipeline else { return false }
+        guard let r = review, let result = r.result, !result.modelPending, let pipeline = reviewPipeline else { return false }
         guard let out = await pipeline.protect(result, phrase: phrase, as: category, overrides: r.overrides, acceptedRisks: r.accepted),
             review?.id == r.id
         else { return false }
@@ -425,7 +444,7 @@ final class AirlockSession {
     }
 
     private func reseal(overrides: [PlaceholderID: UserOverride], accepted: [Risk]) async {
-        guard let r = review, let result = r.result, let pipeline = reviewPipeline else { return }
+        guard let r = review, let result = r.result, !result.modelPending, let pipeline = reviewPipeline else { return }
         var next = await pipeline.reseal(result, overrides: overrides, acceptedRisks: accepted)
         guard let now = review, now.id == r.id else { return }
         var accepted = accepted
@@ -462,7 +481,7 @@ final class AirlockSession {
     /// Seal & send. Returns false if the gate blocked it.
     @discardableResult
     func send() async -> Bool {
-        guard let r = review, let result = r.result, !result.redTeamPending, !needsAcknowledgement else { return false }
+        guard let r = review, let result = r.result, !result.redTeamPending, !result.modelPending, !needsAcknowledgement else { return false }
         let draft = result.draft
         let sealed: SealedText
         do {
@@ -506,7 +525,8 @@ final class AirlockSession {
     /// Returns the copied text, or nil if the gate blocked it.
     @discardableResult
     func copySealedVersion() async -> String? {
-        guard let r = review, r.threadID == nil, let result = r.result, !result.redTeamPending, !needsAcknowledgement else { return nil }
+        guard let r = review, r.threadID == nil, let result = r.result, !result.redTeamPending, !result.modelPending, !needsAcknowledgement
+        else { return nil }
         let draft = result.draft
         let sealed: SealedText
         do {

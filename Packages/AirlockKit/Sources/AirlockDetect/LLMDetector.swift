@@ -23,6 +23,9 @@ public struct LLMDetectionReport: Sendable, Hashable {
     /// `LLMDetector.generalKey`. Unchecked: the pipeline shape-checks it and the Sealer validates it before use.
     public var generals: [String: String] = [:]
 
+    /// An empty report: no model has read anything (FX-02 rules-only draft).
+    public init() {}
+
     public var isComplete: Bool { failedChunks.isEmpty && refusedChunks.isEmpty && unavailable == nil }
 }
 
