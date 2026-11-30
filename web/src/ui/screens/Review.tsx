@@ -33,6 +33,11 @@ function FoundText({ found }: { found: RulesPreview }) {
 }
 
 /** The wait, made legible: the user's own text (local) with rule hits marked at once, a scanning beam, and the steps ticking off. */
+function ElapsedSince({ startedAt }: { startedAt: number }) {
+  const elapsed = useElapsed(startedAt);
+  return <span className="small mono" aria-hidden="true">{elapsed.toFixed(0)} s</span>;
+}
+
 function Sealing({ raw, progress, found, startedAt }: { raw: string; progress: SealProgress | null; found: RulesPreview | null; startedAt: number }) {
   const elapsed = useElapsed(startedAt);
   const at = progress ? STEPS.findIndex((x) => x.kind === progress.kind) : 0;
@@ -154,6 +159,9 @@ export function ReviewScreen() {
   // Rules only (no on-device model): names can't be found by rules, so the user must confirm they read it (FX-07).
   const rulesOnly = result.reasons.some((r) => r.kind === "phoneUnavailable");
   const needsAck = rulesOnly && !ack;
+  // FX-02: a rules-only draft shown while the on-device model is still reading. Read-only until it is replaced.
+  const reading = result.modelPending === true;
+  const locked = sending || result.redTeamPending === true || needsAck || reading;
   const kept = entities.filter((e) => e.action.kind === "keep");
   const generalised = result.draft.replacements.filter((r) => r.kind === "generalised" || r.kind === "bucketed" || r.kind === "redteam").length;
   const describe = (e: Entity): string => (e.action.kind === "keep" ? "sent as written" : e.action.kind === "generalise" ? `sent as “${e.generalisedText ?? "a general description"}”` : e.action.kind === "block" ? "removed" : "replaced");
@@ -171,6 +179,16 @@ export function ReviewScreen() {
         </div>
       </div>
 
+      {reading && (
+        <div className="card row enter reading-card" role="status" style={{ gap: 12 }}>
+          <span className="dot-pulse" aria-hidden="true" />
+          <div style={{ flex: 1 }}>
+            <b>The on-device model is still reading{review.progress?.kind === "detecting" && review.progress.of > 1 ? ` (part ${review.progress.section} of ${review.progress.of})` : ""}…</b>
+            <div className="small">This is what your Vault and the rules caught so far. More names and places may be protected when it finishes. You can read now; sending unlocks when it's done. Nothing has left this device.</div>
+          </div>
+          <ElapsedSince startedAt={review.startedAt} />
+        </div>
+      )}
       {review.threadId && threads.find((t) => t.id === review.threadId)?.turns.some((t) => t.kind === "user" && t.local) && (
         <Banner tone="info" title="Earlier messages stayed on this device">Only this new message is sealed and sent. The earlier ones in this conversation were answered here and are not shared with Gemini.</Banner>
       )}
@@ -183,18 +201,18 @@ export function ReviewScreen() {
       )}
 
       <div className="card sealed-card enter" key={view} onMouseUp={() => { const sel = window.getSelection()?.toString().trim() ?? ""; if (sel && sel.length <= 120 && !sel.includes("\n")) setPhrase(sel); }}>
-        {view === "sealed" ? <SealedPreview draft={result.draft} onChip={(e) => s.toggleEntity(e.id)} /> : <div className="prose">{result.normalised.text}</div>}
+        {view === "sealed" ? <SealedPreview draft={result.draft} onChip={(e) => { if (!reading) s.toggleEntity(e.id); }} /> : <div className="prose">{result.normalised.text}</div>}
         <div className="summary-bar" style={{ marginTop: 14 }}>
           <span><b className="counter" key={`p${replaced}`}>{replaced}</b> replaced</span>
           <span><b className="counter" key={`g${generalised}`}>{generalised}</b> made less specific</span>
           <span><b className="counter" key={`k${kept.length}`}>{kept.length}</b> sent as written</span>
           <span className="spacer" />
-          <span><IconDevice size={14} /> Sealed on this device in {(result.sealMs / 1000).toFixed(1)} s</span>
+          <span><IconDevice size={14} /> {reading ? "Rules checked on this device" : `Sealed on this device in ${(result.sealMs / 1000).toFixed(1)} s`}</span>
         </div>
         <TimingDetails timings={result.timings} />
       </div>
 
-      {result.redTeamPending && (
+      {result.redTeamPending && !reading && (
         <div className="card row enter" role="status" style={{ gap: 12 }}>
           <span className="dot-pulse" aria-hidden="true" />
           <div><b>Checking what someone could still guess…</b><div className="small">Still on your device. You can review and change details meanwhile; sending unlocks when the check is done.</div></div>
@@ -236,7 +254,7 @@ export function ReviewScreen() {
         </div>
       )}
 
-      <ProtectBar phrase={phrase} setPhrase={setPhrase} />
+      {!reading && <ProtectBar phrase={phrase} setPhrase={setPhrase} />}
 
       {entities.length > 0 && (
         <details className="card enter details-card" style={{ "--i": 2 } as CSSProperties}>
@@ -253,7 +271,7 @@ export function ReviewScreen() {
                     <div className="name">{e.canonical}</div>
                     <div className="role">{chipLabel(e)} · {describe(e)}{e.vaultEntryId ? " · from your Vault" : ""}{e.confidence !== "high" ? " · possibly private" : ""}</div>
                   </div>
-                  <button className="switch" role="switch" aria-checked={isProtected} disabled={locked}
+                  <button className="switch" role="switch" aria-checked={isProtected} disabled={locked || reading}
                     aria-label={`Protect ${chipLabel(e)}`} onClick={() => s.toggleEntity(e.id)} />
                 </div>
               );
@@ -270,10 +288,10 @@ export function ReviewScreen() {
           {TASKS.map((t) => <button key={t.label} className="pill" aria-pressed={JSON.stringify(t.task) === JSON.stringify(review.task)} onClick={() => s.setReviewTask(t.task)}>{t.label}</button>)}
         </div>
         <div className="row">
-          <button className="btn btn-primary" disabled={sending || result.redTeamPending === true || needsAck} onClick={() => void send()}><span className="row" style={{ gap: 8 }}><IconShield size={16} /> {result.redTeamPending ? "Finishing the check…" : "Seal & send"}</span></button>
+          <button className="btn btn-primary" disabled={locked} onClick={() => void send()}><span className="row" style={{ gap: 8 }}><IconShield size={16} /> {reading ? "Still reading…" : result.redTeamPending ? "Finishing the check…" : "Seal & send"}</span></button>
           {!review.threadId && (
             <>
-              <button className="btn" disabled={sending || result.redTeamPending === true || needsAck} onClick={() => void copySealed()} aria-describedby="copy-sealed-hint">Copy sealed version</button>
+              <button className="btn" disabled={locked} onClick={() => void copySealed()} aria-describedby="copy-sealed-hint">Copy sealed version</button>
               <span id="copy-sealed-hint" className="sr-only">Copies the sealed text to use with any other AI or person. Airlock sends nothing.</span>
             </>
           )}
