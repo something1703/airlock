@@ -64,6 +64,7 @@ struct ReviewView: View {
             ScreenHeader(
                 title: String(localized: "Check before sending"),
                 subtitle: String(localized: "This is exactly what will leave your device. Tap a protected detail to send it as written instead."))
+            if session.modelPending { ModelReadingCard(progress: review.progress, startedAt: review.startedAt) }
             if !sideBySide {
                 Segmented(
                     options: [
@@ -94,7 +95,7 @@ struct ReviewView: View {
             } else {
                 sealedCard(result, replaced: replaced, generalised: generalised, kept: keptCount)
             }
-            if session.redTeamPending {
+            if session.redTeamPending && !session.modelPending {
                 HStack(spacing: 12) {
                     ProgressView()
                     VStack(alignment: .leading, spacing: 2) {
@@ -121,6 +122,8 @@ struct ReviewView: View {
                 }
             }
             ProtectBar { phrase, category in await session.protect(phrase, as: category) }
+                .disabled(session.modelPending)
+                .opacity(session.modelPending ? 0.5 : 1)
             if !entities.isEmpty { detailsCard(entities) }
             Text("Gemini sees only the sealed version. Real names come back on your device.").font(.footnote).foregroundStyle(Palette.text2)
         }
@@ -149,7 +152,7 @@ struct ReviewView: View {
             .accessibilityHint(Text("Shows every detail with a switch to protect it or send it as written"))
             if showDetails {
                 ForEach(entities) { e in
-                    EntityRow(entity: e) { Task { await session.toggleEntity(e.id) } }
+                    EntityRow(entity: e, disabled: session.modelPending) { Task { await session.toggleEntity(e.id) } }
                 }
             }
         }
@@ -202,13 +205,15 @@ struct ReviewView: View {
         .accessibilityLabel(Text("Send"))
     }
 
-    private var locked: Bool { sending || session.redTeamPending || session.needsAcknowledgement }
+    private var locked: Bool { sending || session.redTeamPending || session.modelPending || session.needsAcknowledgement }
 
     private var sendButton: some View {
         Button {
             Task { await sealAndSend() }
         } label: {
-            if session.redTeamPending {
+            if session.modelPending {
+                IconLabel(title: "Still reading…", glyph: .shield)
+            } else if session.redTeamPending {
                 IconLabel(title: "Finishing the check…", glyph: .shield)
             } else {
                 IconLabel(title: "Seal & send", glyph: .shield)
@@ -219,9 +224,11 @@ struct ReviewView: View {
         .touchKeyboardShortcut(.return, modifiers: .command)
         .accessibilityHint(
             Text(
-                session.needsAcknowledgement
-                    ? "Tick the box above first to confirm you have read the text"
-                    : "Runs the final check and sends only the sealed version"))
+                session.modelPending
+                    ? "Sending unlocks when the on-device model has finished reading"
+                    : session.needsAcknowledgement
+                        ? "Tick the box above first to confirm you have read the text"
+                        : "Runs the final check and sends only the sealed version"))
     }
 
     @ViewBuilder private var copyButton: some View {
@@ -257,18 +264,24 @@ struct ReviewView: View {
     private func sealedCard(_ result: SealResult, replaced: Int, generalised: Int, kept: Int) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             if sideBySide { CardLabel(glyph: .shield, title: String(localized: "Leaves your device")) }
-            InlineText(pieces: Pieces.draft(result.draft, tappable: true), onChip: { id in Task { await session.toggleEntity(id) } }, popChips: true)
+            InlineText(
+                pieces: Pieces.draft(result.draft, tappable: !result.modelPending), onChip: { id in Task { await session.toggleEntity(id) } },
+                popChips: true)
             FlowLayout(spacing: 14, lineSpacing: 6) {
                 CountLabel(value: replaced, label: String(localized: "replaced"))
                 CountLabel(value: generalised, label: String(localized: "made less specific"))
                 CountLabel(value: kept, label: String(localized: "sent as written"))
                 HStack(spacing: 4) {
                     Icon(.device, size: 14)
-                    Text("Sealed on this device in \(seconds(result.sealDuration)) s")
+                    if result.modelPending {
+                        Text("Rules checked on this device")
+                    } else {
+                        Text("Sealed on this device in \(seconds(result.sealDuration)) s")
+                    }
                 }
                 .font(.footnote).foregroundStyle(Palette.text2)
             }
-            TimingDetails(timings: result.timings)
+            if !result.modelPending { TimingDetails(timings: result.timings) }
         }
         .card()
         .enter()
@@ -350,11 +363,13 @@ private struct CountLabel: View {
 /// One detail with its switch: protected ↔ sent as written.
 struct EntityRow: View {
     let entity: Entity
+    /// True while the on-device model is still reading: the rules-only draft can't be edited yet.
+    var disabled = false
     let toggle: () -> Void
 
     var body: some View {
         let isProtected = entity.action != .keep
-        let locked = entity.category == .secret
+        let locked = entity.category == .secret || disabled
         HStack(spacing: 10) {
             ChipView(label: "", style: Pieces.style(entity), iconOnly: true)
             VStack(alignment: .leading, spacing: 2) {
@@ -555,6 +570,41 @@ struct RiskCard: View {
     }
 }
 
+/// FX-02: shown above the rules-only draft while the on-device model is still reading. Local only; nothing has been sent.
+struct ModelReadingCard: View {
+    let progress: SealProgress?
+    let startedAt: Date
+
+    private var title: String {
+        if case .detecting(let section, let of)? = progress, of > 1 {
+            return String(localized: "The on-device model is still reading (part \(section) of \(of))…")
+        }
+        return String(localized: "The on-device model is still reading…")
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ProgressView()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+                Text(
+                    "This is what your Vault and the rules caught so far. More names and places may be protected when it finishes. You can read now; sending unlocks when it's done. Nothing has left this device."
+                )
+                .font(.footnote).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            TimelineView(.periodic(from: startedAt, by: 1)) { tl in
+                Text("\(Int(max(0, tl.date.timeIntervalSince(startedAt)))) s")
+                    .font(.footnote).monospacedDigit().foregroundStyle(Palette.text2)
+            }
+            .accessibilityHidden(true)
+        }
+        .card()
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
 /// The wait, made legible: the user's own text (local), a scanning beam and the steps ticking off.
 struct SealingView: View {
     let review: ReviewState
@@ -563,7 +613,7 @@ struct SealingView: View {
 
     private var current: Int {
         switch review.progress {
-        case nil, .detecting?, .rulesReady?: 0
+        case nil, .detecting?, .rulesReady?, .rulesDraft?: 0
         case .generalising?: 1
         case .checkingRisks?: 2
         case .done?: 3
@@ -712,6 +762,10 @@ private struct ScanSweep: View {
 
 #Preview("Review · dark") {
     NavigationStack { ReviewView(session: PreviewSession.make(scenario: .review)) }.preferredColorScheme(.dark)
+}
+
+#Preview("Review · model still reading") {
+    NavigationStack { ReviewView(session: PreviewSession.make(scenario: .modelReading)) }
 }
 
 #Preview("Review · rules only") {

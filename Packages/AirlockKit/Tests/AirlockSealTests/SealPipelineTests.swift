@@ -359,8 +359,100 @@ final class ProgressLog: @unchecked Sendable {
         _ = await try pipeline(phone, dial: .open).run(RawText(townRaw, source: .paste))
         #expect(!phone.calledPromptIDs.contains("attack.v1"))
     }
+
+    // MARK: FX-02 — a rules-only draft while the on-device model reads
+
+    static func rulesDraft(in events: ProgressLog) -> SealResult? {
+        events.all.compactMap { if case .rulesDraft(let r) = $0 { r } else { nil } }.first
+    }
+
+    /// Review can open as soon as the rules finish: a full draft from the Vault and rules, locked as `modelPending`,
+    /// reported after `rulesReady` and before the first model call.
+    @Test func stagedRunReportsARulesDraftBeforeTheFirstModelCall() async throws {
+        let phone = Self.phone()
+        let events = ProgressLog()
+        let callsAtDraft = LockedInts()
+        let p = try pipeline(phone)
+        let (final, _) = await p.runStaged(RawText(raw, source: .paste)) { e in
+            events.add(e)
+            if case .rulesDraft = e { callsAtDraft.add(phone.calledPromptIDs.count) }
+        }
+        let all = events.all
+        let readyAt = try #require(all.firstIndex { if case .rulesReady = $0 { true } else { false } })
+        let draftAt = try #require(all.firstIndex { if case .rulesDraft = $0 { true } else { false } })
+        let detectingAt = try #require(all.firstIndex(of: .detecting(section: 1, of: 1)))
+        #expect(readyAt < draftAt && draftAt < detectingAt)
+        #expect(callsAtDraft.all == [0], "no model call happens before the rules draft is reported")
+        let draft = try #require(Self.rulesDraft(in: events))
+        #expect(draft.modelPending && draft.requiresReview && draft.reasons.isEmpty && !draft.redTeamPending)
+        #expect(draft.detection.candidates.isEmpty && draft.detection.unavailable == nil && draft.detection.chunkCount == 0)
+        #expect(draft.rewrites.isEmpty && draft.risks.isEmpty && draft.acceptedRisks.isEmpty)
+        #expect(draft.draft.text.contains("[[PERSON_1]]") && draft.draft.text.contains("[[PERSON_ME]]") && draft.draft.text.contains("[[LOC_1]]"))
+        #expect(draft.draft.text.contains("Mercy General Hospital"), "only the model finds the hospital")
+        #expect(!draft.candidates.contains { $0.detector == .llm })
+        // The model's result replaces it and is not pending.
+        #expect(!final.modelPending && !final.draft.text.contains("Mercy General Hospital"))
+    }
+
+    /// The rules draft is a valid draft (it is just never offered for sending while the model reads).
+    @Test func rulesDraftIsAValidDraft() async throws {
+        let events = ProgressLog()
+        _ = await try pipeline(Self.phone()).runStaged(RawText(raw, source: .paste)) { events.add($0) }
+        let draft = try #require(Self.rulesDraft(in: events))
+        _ = try EgressGate(patterns: fixturePatterns, vault: vault).seal(draft.draft)
+    }
+
+    /// `run` (no staging) is unchanged: callers that never see a draft get the same events as before.
+    @Test func plainRunNeverReportsARulesDraft() async throws {
+        let events = ProgressLog()
+        let r = await try pipeline(Self.phone()).run(RawText(raw, source: .paste)) { events.add($0) }
+        #expect(Self.rulesDraft(in: events) == nil)
+        #expect(!r.modelPending)
+    }
+
+    /// Names already in the conversation's entity map are expanded in the rules draft (FX-03), no model needed.
+    @Test func rulesDraftExpandsNamesFromTheExistingEntityMap() async throws {
+        let first = await try pipeline(
+            MockPhoneEngine(answering: #"{"items":[{"text":"Dana Whitfield","type":"PERSON","role":"a neighbour","confidence":"high"}]}"#)
+        ).run(RawText("Please call Dana Whitfield about the lease.", source: .paste))
+        let existing = first.merge.entities
+        #expect(first.draft.text.contains("[[PERSON_"))
+        let events = ProgressLog()
+        let p2 = try pipeline(MockPhoneEngine(answering: #"{"items":[]}"#))
+        _ = await p2.runStaged(RawText("Dana said hello. Later, whitfield wrote again.", source: .paste), existing: existing) {
+            events.add($0)
+        }
+        let draft = try #require(Self.rulesDraft(in: events))
+        #expect(!draft.draft.text.contains("Dana") && !draft.draft.text.lowercased().contains("whitfield"))
+    }
+
+    /// A rules-only draft stays pending when edited, so Send stays locked in any caller that re-seals it.
+    @Test func resealAndProtectKeepTheModelPendingFlag() async throws {
+        let events = ProgressLog()
+        let p = try pipeline(Self.phone())
+        _ = await p.runStaged(RawText(raw, source: .paste)) { events.add($0) }
+        let draft = try #require(Self.rulesDraft(in: events))
+        #expect(await p.reseal(draft, overrides: [:]).modelPending)
+        #expect(await p.protect(draft, phrase: "heater", as: .health, overrides: [:])?.result.modelPending == true)
+    }
+
+    /// Rules only (the model is unavailable): the draft is reported, then the final result carries the unavailable reason.
+    @Test func rulesDraftThenUnavailableResult() async throws {
+        let (p, _) = try rulesOnly()
+        let events = ProgressLog()
+        let (final, _) = await p.runStaged(RawText(protectRaw, source: .paste)) { events.add($0) }
+        let draft = try #require(Self.rulesDraft(in: events))
+        #expect(draft.modelPending && draft.reasons.isEmpty)
+        #expect(!final.modelPending && final.reasons.contains { if case .phoneUnavailable = $0 { true } else { false } })
+    }
 }
 
+final class LockedInts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [Int] = []
+    func add(_ n: Int) { lock.withLock { items.append(n) } }
+    var all: [Int] { lock.withLock { items } }
+}
 
 /// Holds a model call until the test lets it go.
 fileprivate actor Gate {

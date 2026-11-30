@@ -478,6 +478,7 @@
     "Results will appear here after the final evaluation run": {},
     "Review": {},
     "Role": {},
+    "Rules checked on this device": {},
     "Runs the final check and sends only the sealed version": {},
     "Rushes you": {},
     "Same documents, one layer added at a time. Bars show the leak rate; whiskers its 95% interval.": {},
@@ -508,6 +509,7 @@
     "Sends nothing": {},
     "Sends only the ticked sealed claims to Gemini with Google Search": {},
     "Sends the same sealed text again and writes a receipt": {},
+    "Sending unlocks when the on-device model has finished reading": {},
     "Sent as written": {},
     "Set up in Settings": {},
     "Settings": {},
@@ -550,6 +552,7 @@
     },
     "Step 2 of 3: choose who to always protect": {},
     "Still on your device. You can review and change details meanwhile; sending unlocks when the check is done.": {},
+    "Still reading…": {},
     "Stopped: too many requests": {},
     "Strict": {},
     "Suggestion: “": {},
@@ -571,6 +574,17 @@
     "The model declined to answer this request.": {},
     "The on-device model couldn't read part of this. Rules were used there. Please check it.": {},
     "The on-device model declined to read part of this. Rules were used there. Please check it.": {},
+    "The on-device model is still reading (part %lld of %lld)…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "The on-device model is still reading (part %1$lld of %2$lld)…"
+          }
+        }
+      }
+    },
+    "The on-device model is still reading…": {},
     "The on-device model mentioned something we couldn't find in your text. Please read it through.": {},
     "The real names come back on your device.": {},
     "the sample calendar": {},
@@ -586,6 +600,7 @@
     "This device can't run Apple's on-device model": {},
     "This is exactly what Gemini and Google Search would see. Untick anything you'd rather keep here.": {},
     "This is exactly what will leave your device. Tap a protected detail to send it as written instead.": {},
+    "This is what your Vault and the rules caught so far. More names and places may be protected when it finishes. You can read now; sending unlocks when it's done. Nothing has left this device.": {},
     "This looks like a scam. Here's why.": {},
     "This message no longer passes Airlock's check (your Vault changed), so it isn't sent again with follow-ups.": {},
     "This warning has no names, links, numbers or quotes from the message. It says “looks like” because Airlock can’t be sure. Read it before you send it.": {},
