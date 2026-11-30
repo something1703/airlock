@@ -70,18 +70,33 @@ restores, and the three Unicode tables above. Sealed text, legend, review reason
 matched everywhere except the two cases under "Deliberate differences" below. `spec/fixtures/redteam.json` is checked by
 `RedTeamFixturesTest`.
 
-## Deliberate differences (TypeScript bugs not copied)
+## Differences found by the port, since fixed in the TypeScript
 
-Both need a letter outside the BMP (for example a CJK Extension B character such as `𠮷`, or Deseret) in the text.
+Both needed a letter outside the BMP (for example `𠮷`, or mathematical script letters) in the text. The reference was
+fixed in `ab9f677`, and the two engines now agree:
 
-- `mentions.ts` `squeeze` appends a whole code point to the squeezed text but records one offset for it, so after an astral
-  letter or digit every offset is off by one per such character. `respelledRanges` then misses the value, or returns a
-  span that starts too early ("bob [[CONTACT_1]] dot smith at example dot com"); the gate's G3 re-spelling check uses the
-  same function, so it does not catch it. `Mentions.kt` records one offset per UTF-16 unit. 5 of the 2,500 seals and 16 of
-  the 3,000 `respelledRanges` runs differed, all for this reason; in each the Kotlin engine seals the value.
-- `foldedSearch.ts` `ranges` never returns when the needle starts with an astral character and a hit is rejected by the
-  word-boundary check (`ranges("𠮷田", "𠮷田さん")`): it sets `lastIndex` to the middle of the surrogate pair, and a `u`
-  regex starts again from the pair's first half. `java.util.regex` does not back up, so `FoldedSearch.kt` returns no hit.
+- `mentions.ts` `squeeze` recorded one offset for a code point that takes two UTF-16 units, so later offsets drifted and
+  a re-spelled value could be missed. It now records one offset per unit, as `Mentions.kt` always did.
+- `foldedSearch.ts` `ranges` never returned when the needle started with such a character and a hit failed the
+  word-boundary check. It now steps a whole code point; `FoldedSearch.kt` steps the same way.
+
+## Round two (FX-06/07/08/11 level-up)
+
+Ported from `5411b0c..wp/fx-privacy`: contact before location in `categoryOf`; the first-token reject and whole-code-point
+step in `FoldedSearch.ranges` (`Haystack` is the TypeScript's `Prefolded`; `Mentions.squeeze` and
+`respelledRanges(value, text, squeezed)` are public like the TypeScript's); `redTeamMode` is `AUTO_APPLY` for Balanced;
+`MAX_RISKS_PER_ROUND = 3`, `GENERIC_GUESS` and the `softened` spans in `filterGuesses`; `stats` counts details once per
+distinct `outboundSha256`; `cloud-system.v2` is the cloud system instruction (26 prompts).
+
+A throwaway differential run against the TypeScript (vitest, node) compared 4,000 `filterGuesses` calls (random text with
+placeholders, non-BMP letters, softened spans and generic guesses), 4,000 `ranges` calls, 3,000 `respelledRanges` calls
+(with and without a pre-squeezed text) and 17 type labels: 0 mismatches. `spec/fixtures/redteam.json` (49 cases) passes.
+
+`GENERIC_GUESS` goes through `Js.pattern`, so `/iu` folding matches JavaScript ("worKs" with a Kelvin sign and "iſ" with
+a long s match, as in node). The one-word check uses `Js.words` and a `Js.isWhitespace` `trimEnd`; after trimming, the
+TypeScript's `[.!?\n:]$` can only see `.`, `!`, `?` or `:`.
+
+Not ported: `proof.ts` (FX-06). Android has no Proof screen or engine yet.
 
 ## Known, accepted differences
 
