@@ -7,13 +7,13 @@ import { IconCloud, IconDevice, IconLedger, IconLink } from "../icons";
 
 const CAT: Record<string, string> = { person: "people", org: "organisations", location: "places", contact: "contact details", id: "IDs", date: "dates", health: "health details", secret: "secrets", quasi: "other details" };
 
-function ReceiptRow({ r, index, lit, broken }: { r: Receipt; index: number; lit: boolean; broken: boolean }) {
+function ReceiptRow({ r, index, lit, broken, repeat }: { r: Receipt; index: number; lit: boolean; broken: boolean; repeat: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <div className={`chain-row${lit ? " lit" : ""}${broken ? " broken" : ""}`} style={{ "--i": index } as CSSProperties}>
       <button className="receipt-row" style={{ width: "100%", background: "none", border: 0, borderBottom: "1px solid var(--stroke)", textAlign: "left", cursor: "pointer" }} aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="mono row" style={{ gap: 6 }}><span className="link"><IconLink size={14} /></span>#{r.seq}</span>
-        <span className="row" style={{ gap: 6 }}>{r.modelVersion === CHROME_ON_DEVICE_MODEL ? <IconDevice size={14} /> : <IconCloud size={14} />}{prettyModel(r.modelVersion)} · {r.outboundChars} characters · {new Date(r.createdAt).toLocaleString()}</span>
+        <span className="row" style={{ gap: 6 }}>{r.modelVersion === CHROME_ON_DEVICE_MODEL ? <IconDevice size={14} /> : <IconCloud size={14} />}{prettyModel(r.modelVersion)} · {repeat ? "asked again: what could Gemini guess" : `${r.outboundChars} characters`} · {new Date(r.createdAt).toLocaleString()}</span>
         <span>{r.gate.passed ? <span className="ok-dot" aria-label="Gate passed" /> : <span className="bad-dot" aria-label="Gate bypassed" />}</span>
       </button>
       {open && (
@@ -22,7 +22,8 @@ function ReceiptRow({ r, index, lit, broken }: { r: Receipt; index: number; lit:
           <div className="prose mono">{r.outboundText ?? "(not kept)"}</div>
           <div className="small mono">sha256 {r.outboundSha256}</div>
           <div className="small mono">prev {r.prevHash.slice(0, 16)}… · hash {r.hash.slice(0, 16)}…</div>
-          <div className="small">Checks passed: {r.gate.checks.join(" ")} · Seal {r.latencyMs["seal"] ?? 0} ms · Network {r.latencyMs["network"] ?? 0} ms</div>
+          <div className="small">{r.gate.passed ? `Final check passed (${r.gate.checks.length} of 7)` : "Final check was skipped (debug build)"} · sealed in {((r.latencyMs["seal"] ?? 0) / 1000).toFixed(1)} s · answered in {((r.latencyMs["network"] ?? 0) / 1000).toFixed(1)} s</div>
+          <details className="small"><summary>Details</summary><span className="mono">checks {r.gate.checks.join(" ")}</span></details>
         </div>
       )}
     </div>
@@ -59,7 +60,7 @@ export function LedgerScreen() {
         {receipts.length === 0 ? (
           <div className="empty"><IconLedger size={36} /><div>No receipts yet.</div><div className="small">Answers made on this device don’t need one — nothing left.</div></div>
         ) : receipts.map((r, i) => (
-          <ReceiptRow key={`${r.id}-${verifyRun}`} r={r} index={receipts.length - 1 - i} lit={verifyRun > 0 && chain?.valid === true} broken={chain?.valid === false && chain.seq === r.seq} />
+          <ReceiptRow key={`${r.id}-${verifyRun}`} r={r} index={receipts.length - 1 - i} repeat={receipts.some((o) => o.seq < r.seq && o.outboundSha256 === r.outboundSha256)} lit={verifyRun > 0 && chain?.valid === true} broken={chain?.valid === false && chain.seq === r.seq} />
         ))}
       </div>
     </div>

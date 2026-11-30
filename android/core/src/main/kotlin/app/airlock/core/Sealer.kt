@@ -120,12 +120,17 @@ class Sealer(val policy: PolicyEngine, val patterns: PatternDetector, val today:
             val hint = rewriteRole(e.roleHint)
             if (passesMiniGate(hint, map)) return hint
         }
-        return GENERIC.getValue(e.category)
+        return (if (!e.subtype.isNullOrEmpty()) BY_SUBTYPE[e.subtype] else null) ?: GENERIC.getValue(e.category)
     }
 
-    /** A role hint is only used if it names nobody and matches no pattern. */
+    /**
+     * A role hint is only used if every word is in the shared role vocabulary (`packs/roles.json`, FX-07) — so no
+     * free text from the model or a Vault entry ("oncologist at Tata Memorial Mumbai") reaches the cloud — and, as
+     * before, it names nobody and matches no pattern.
+     */
     fun passesMiniGate(hint: String, map: EntityMap): Boolean {
-        if (hint.isEmpty() || Js.splitWhitespace(hint).size > 12 || hint.contains("[[")) return false
+        if (hint.isEmpty() || Js.splitWhitespace(hint).size > 6 || hint.contains("[[")) return false
+        if (!isRoleVocabulary(hint)) return false
         val hay = FoldedSearch.Haystack(hint)
         for (e in map.sorted()) {
             for (form in e.surfaceForms) if (form.length >= 2 && FoldedSearch.ranges(form, hay).isNotEmpty()) return false
@@ -145,6 +150,21 @@ class Sealer(val policy: PolicyEngine, val patterns: PatternDetector, val today:
             PrivacyCategory.SECRET to "a secret the user should not share",
             PrivacyCategory.QUASI to "a detail",
         )
+
+        /** Fixed legend lines by pattern subtype (FX-07), so the cloud can tell an email from a phone number. */
+        private val BY_SUBTYPE = mapOf(
+            "email" to "an email address", "upi" to "a payment ID", "phone" to "a phone number", "url" to "a web link", "handle" to "a username or handle",
+            "card" to "a card number", "iban" to "a bank account number", "account" to "a bank account number", "national_id" to "an ID number",
+            "ssn" to "an ID number", "passport" to "a passport number", "plate" to "a vehicle registration", "reference" to "a reference number",
+            "postcode" to "a postal code", "address" to "an address", "unit" to "a flat or unit number", "dob" to "a date of birth",
+        )
+
+        /** Every word (apostrophe-s removed, lower-cased) is a listed role word. */
+        fun isRoleVocabulary(hint: String): Boolean {
+            val roles = PatternPacks.ROLE_WORDS
+            val words = Js.words(hint.lowercase())
+            return words.isNotEmpty() && words.all { w -> w in roles || (if (w.endsWith("'s") || w.endsWith("’s")) w.substring(0, w.length - 2) else w) in roles }
+        }
 
         private val THE_WRITER = Regex("the writer", RegexOption.IGNORE_CASE)
 

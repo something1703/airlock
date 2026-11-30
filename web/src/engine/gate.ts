@@ -1,4 +1,4 @@
-import { fold, ranges } from "./foldedSearch";
+import { fold, ranges, Prefolded } from "./foldedSearch";
 import { mixedScriptWords, skeleton } from "./homoglyphs";
 import { isNormalised } from "./normaliser";
 import type { PatternDetector } from "./patterns";
@@ -6,7 +6,8 @@ import { PlaceholderParser } from "./restore";
 import type { Replacement, SealDraft } from "./sealer";
 import { __createSealedText } from "./sealedInternal";
 import { sha256Hex } from "./sha256";
-import { entityTerms, type Term } from "./terms";
+import { respelledRanges, squeeze, type Squeezed } from "./mentions";
+import { entityTerms, nameParts, type Term } from "./terms";
 import { type Candidate, type EntityMap, type GateCheckId, type LegendLine, type PrivacyCategory, type SealedText, type TextSpan, ALL_GATE_CHECKS, mustNotEgress, renderLegendLine } from "./types";
 import { ADDRESS_SUBTYPES } from "./policy";
 import { allTerms, type VaultEntry } from "./vault";
@@ -40,8 +41,13 @@ export class GateBlocked extends Error {
 const outboundOf = (text: string, legend: readonly LegendLine[]): string => (legend.length === 0 ? text : text + "\n\n" + legend.map(renderLegendLine).join("\n"));
 
 /** Canonical placeholder tokens replaced by spaces of equal length, so term/pattern searches never match inside our own tokens. */
-function maskPlaceholders(text: string): string {
-  return text.replace(/\[\[[A-Z]+_(?:[0-9]+|ME)\]\]/g, (m) => " ".repeat(m.length));
+/** A sealed placeholder becomes quote marks of the same length: a boundary for every rule and never a value, so a
+ *  "password is …" rule can't re-fire on the next word after its secret was sealed (UX-13). */
+const MASK = '"';
+
+function maskPlaceholders(text: string, known: ReadonlySet<string>): string {
+  // Only this draft's own placeholders are ours. Anything else shaped like one ("[[KUMAR_1]]") is ordinary text.
+  return text.replace(/\[\[([A-Z]+_(?:[0-9]+|ME))\]\]/g, (m, id: string) => (known.has(id) ? MASK.repeat(m.length) : m));
 }
 
 function blocksPattern(c: Candidate): boolean {
@@ -103,7 +109,9 @@ export class EgressGate {
     });
 
     const terms = this.protectedTerms(entities, revealed);
-    const masked = maskPlaceholders(text);
+    const legendIds = new Set(legend.map((l) => l.placeholder));
+    const known = new Set<string>([...legendIds, ...entities.keys()]);
+    const masked = maskPlaceholders(text, known);
 
     // G1 / G2 — on the text and its homoglyph skeleton.
     for (const h of termHits(masked, terms, null)) hits.push(h);
@@ -113,9 +121,18 @@ export class EgressGate {
       if (blocksPattern(p) && !kept.has(fold(p.text))) hit("G3", p.category, p.span, null);
     }
 
+    let squeezed: Squeezed | undefined;
+    // G3 — a sealed contact, ID or secret must not reappear in another spelling (separators, case, spelled out).
+    for (const e of entities.sorted()) {
+      if (!mustNotEgress(e.action) || (e.category !== "contact" && e.category !== "id" && e.category !== "secret")) continue;
+      if (e.vaultEntryId != null && revealed.has(e.vaultEntryId)) continue;
+      for (const form of e.surfaceForms) {
+        if (kept.has(fold(form))) continue;
+        for (const span of respelledRanges(form, masked, (squeezed ??= squeeze(masked)))) hit("G3", e.category, span, null);
+      }
+    }
+
     // G4 — placeholders canonical and explained.
-    const legendIds = new Set(legend.map((l) => l.placeholder));
-    const known = new Set([...legendIds, ...entities.keys()]);
     const tokens = new PlaceholderParser(known).tokens(text);
     for (const t of tokens) {
       const explained = requireLegend ? legendIds.has(t.id) : entities.has(t.id);
@@ -143,7 +160,10 @@ export class EgressGate {
     const terms: Term[] = [];
     for (const entry of this.vault) {
       if (revealed.has(entry.id)) continue;
-      for (const t of allTerms(entry)) if (t.length >= 2) terms.push({ text: t, check: "G1", category: entry.category, caseSensitive: false });
+      const parts = nameParts(allTerms(entry), entry.category, true);
+      const sensitive = new Set(parts.filter((p) => p.caseSensitive).map((p) => p.text));
+      for (const t of allTerms(entry)) if (t.length >= 2) terms.push({ text: t, check: "G1", category: entry.category, caseSensitive: sensitive.has(t) });
+      for (const part of parts) terms.push({ text: part.text, check: "G1", category: entry.category, caseSensitive: part.caseSensitive });
     }
     for (const e of entities.sorted()) {
       if (!mustNotEgress(e.action)) continue;
@@ -183,9 +203,10 @@ function termHits(text: string, terms: readonly Term[], legendIndex: number | nu
   const haystacks = sk === text ? [text] : [text, sk];
   const hits: GateHit[] = [];
   const seen = new Set<string>();
+  const folded = haystacks.map((h) => new Prefolded(h));
   for (const term of terms) {
-    for (const hay of haystacks) {
-      for (const span of ranges(term.text, hay, term.caseSensitive)) {
+    for (const [hi, hay] of haystacks.entries()) {
+      for (const span of ranges(term.text, hay, term.caseSensitive, folded[hi])) {
         const k = `${span.start}:${span.end}`;
         if (seen.has(k)) continue;
         seen.add(k);

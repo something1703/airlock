@@ -31,7 +31,7 @@ class PipelineTest {
     }
 
     @Test fun bundlesEveryPromptByteIdenticalToSwift() {
-        assertEquals(25, PromptLibrary.BUNDLED_IDS.size)
+        assertEquals(26, PromptLibrary.BUNDLED_IDS.size)
         val dir = Fixtures.repoFile("Packages/AirlockKit/Sources/AirlockPrompts/Prompts")
         assertEquals(dir.listFiles().orEmpty().map { it.name }.filter { it.endsWith(".txt") }.map { it.removeSuffix(".txt") }.sorted(), PromptLibrary.BUNDLED_IDS)
         for (id in PromptLibrary.BUNDLED_IDS) assertEquals(java.io.File(dir, "$id.txt").readText(), prompts.template(id) + "\n", "$id drifted")
@@ -330,9 +330,10 @@ class PipelineTest {
         val full = later.await()
         assertEquals(false, full.redTeamPending)
         assertEquals(1, full.risks.size)
-        assertEquals(staged.result.draft.text, full.draft.text)
-        assertContains(full.reasons, ReviewReason.Risks(1))
-        assertEquals(emptyList(), full.acceptedRisks)
+        // FX-07: Balanced applies the safer wording by default; Review shows the change with Undo.
+        assertEquals(1, full.acceptedRisks.size)
+        assertFalse(full.draft.text.contains("near the old mill"))
+        assertEquals(emptyList(), full.pendingRisks)
     }
 
     @Test fun stagedStrictShowsDraftFirstAndRewritesArriveLater() = runTest {
@@ -361,17 +362,60 @@ class PipelineTest {
         EgressGate(patterns, vault).seal(full.draft)
     }
 
-    @Test fun balancedRiskCardsAndReseal() = runTest {
+    @Test fun balancedAppliesRewritesByDefaultAndUndoResealsWithoutModelCalls() = runTest {
         val p = townPhone()
         val pl = pipe(p)
         val r = pl.run(townRaw)
         assertEquals(1, r.risks.size)
-        assertTrue(r.requiresReview)
+        // FX-07: the rewrite is applied by default…
+        assertEquals(1, r.acceptedRisks.size)
+        assertContains(r.draft.text, "at a large hospital in the area.")
+        assertEquals(emptyList(), r.pendingRisks)
+        // …and undoing it reseals without new model calls.
         val calls = p.calls.size
-        val accepted = pl.reseal(r, emptyMap(), r.risks)
-        assertContains(accepted.draft.text, "at a large hospital in the area.")
-        assertEquals(emptyList(), accepted.pendingRisks)
+        val undone = pl.reseal(r, emptyMap(), emptyList())
+        assertContains(undone.draft.text, "near the old mill")
         assertEquals(calls, p.calls.size)
+    }
+
+    @Test fun balancedAndStrictAutoApplyOpenIsOff() {
+        assertEquals(RedTeamMode.AUTO_APPLY, PolicyEngine(DialPreset.BALANCED).redTeamMode)
+        assertEquals(RedTeamMode.AUTO_APPLY, PolicyEngine(DialPreset.STRICT).redTeamMode)
+        assertEquals(RedTeamMode.OFF, PolicyEngine(DialPreset.OPEN).redTeamMode)
+    }
+
+    @Test fun filterGuessesDropsNoise() {
+        fun g(guess: String, evidence: String, c: Confidence = Confidence.HIGH) = Guess(RiskAttribute.IDENTITY, guess, evidence, c)
+        val text = "Thanks for the help. Monday was hard for the night nurse at a large hospital, and Monday again."
+        // A generic guess, in any case, with or without "is a".
+        assertEquals(emptyList(), RedTeam.filterGuesses(listOf(g("Is a team member", "night nurse"), g("works for a company", "night nurse"), g("employee", "night nurse")), text))
+        assertEquals(listOf("night nurse"), RedTeam.filterGuesses(listOf(g("is a nurse", "night nurse")), text).map { it.evidence })
+        // One ordinary word: lower-case, or the capitalised first word of a sentence. A capitalised word mid-sentence stays.
+        assertEquals(emptyList(), RedTeam.filterGuesses(listOf(g("x", "hard"), g("x", "Thanks")), text))
+        assertEquals(emptyList(), RedTeam.filterGuesses(listOf(g("x", "Monday")), text))
+        assertEquals(listOf("Monday"), RedTeam.filterGuesses(listOf(g("x", "Monday")), "On Monday it broke.").map { it.evidence })
+        // Evidence that is mostly text Airlock already made less specific.
+        val at = text.indexOf("a large hospital")
+        val soft = listOf(TextSpan(at, at + "a large hospital".length))
+        assertEquals(emptyList(), RedTeam.filterGuesses(listOf(g("x", "a large hospital")), text, soft))
+        assertEquals(emptyList(), RedTeam.filterGuesses(listOf(g("x", "at a large hospital")), text, soft))
+        assertEquals(listOf("the night nurse at a large hospital"), RedTeam.filterGuesses(listOf(g("x", "the night nurse at a large hospital")), text, soft).map { it.evidence })
+        // At most three per round, strongest first.
+        val many = RedTeam.filterGuesses(
+            listOf(g("x", "the help", Confidence.MEDIUM), g("x", "night nurse"), g("x", "was hard"), g("x", "large hospital"), g("x", "Monday again")), text,
+        )
+        assertEquals(3, RedTeam.MAX_RISKS_PER_ROUND)
+        assertEquals(listOf("night nurse", "was hard", "large hospital"), many.map { it.evidence })
+    }
+
+    @Test fun contactLabelBeatsLocationAndDistinctOutboundCountsOnce() = runTest {
+        assertEquals(PrivacyCategory.CONTACT, LLMDetector.categoryOf("EMAIL ADDRESS"))
+        assertEquals(PrivacyCategory.LOCATION, LLMDetector.categoryOf("HOME ADDRESS"))
+        assertEquals(emptyList(), FoldedSearch.ranges("𠮷田", "𠮷田さん"))
+        assertEquals(1, FoldedSearch.ranges("𠮷田", "𠮷田 さん").size)
+        val text = "𝒜𝒷 card 4111 1111 1111 1111 again 4111.1111.1111.1111"
+        assertEquals(Mentions.respelledRanges("4111 1111 1111 1111", text), Mentions.respelledRanges("4111 1111 1111 1111", text, Mentions.squeeze(text)))
+        assertEquals(2, Mentions.respelledRanges("4111 1111 1111 1111", text).size)
     }
 
     @Test fun vaultRevealAndSecrets() = runTest {
@@ -479,5 +523,20 @@ class PipelineTest {
         }
         assertContains(e.message.orEmpty(), "armorBlocked")
         assertEquals(listOf(ArmorStatus.BLOCKED), ledger.receipts.map { it.armor })
+    }
+
+    @Test fun statsCountDetailsOncePerDistinctOutbound() = runTest {
+        val ledger = ReceiptLedger()
+        val s = sealedMsg()
+        ledger.append(s, "t", Route.CLOUD_FIRST, "gemini-3.8-flash", ArmorStatus.PASS, 1.0, 1.0)
+        val once = ledger.stats(Instant.EPOCH)
+        ledger.append(s, "t", Route.CLOUD_FIRST, "gemini-3.8-flash", ArmorStatus.PASS, 1.0, 1.0)
+        val twice = ledger.stats(Instant.EPOCH)
+        assertTrue(once.sealedDetails > 0)
+        assertEquals(2, twice.requests)
+        assertEquals(once.sealedDetails, twice.sealedDetails)
+        assertEquals(once.byCategory, twice.byCategory)
+        ledger.append(sealedMsg("Thanks [[PERSON_1]]."), "t", Route.CLOUD_FIRST, "gemini-3.8-flash", ArmorStatus.PASS, 1.0, 1.0)
+        assertTrue(ledger.stats(Instant.EPOCH).sealedDetails > once.sealedDetails)
     }
 }

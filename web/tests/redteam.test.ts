@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { EntityMap, restore, fidelityCheck } from "../src/engine";
 import { MockClaimCheckEngine, MockPhoneEngine } from "../src/engine/mocks";
-import { runProof } from "../src/engine/proof";
+import { continueProof, runProof } from "../src/engine/proof";
 import { AppConfig } from "../src/core/appConfig";
 import { leaks, patterns, prompts, seal, vaultEntry, type SealOptions } from "./redteamHarness";
 
@@ -17,8 +17,11 @@ async function expectSealed([, raw, needles, opts]: Case): Promise<void> {
   expect(leaks(r, needles), `outbound: ${r.outbound}`).toEqual([]);
 }
 
+/** Cases still open. Remove an id here when its fix lands. */
+const OPEN: ReadonlySet<string> = new Set<string>([]);
+
 /** Registers each case as open (`it.fails`) or fixed (`it`). */
-function cases(list: readonly Case[], open: ReadonlySet<string> = new Set(list.map((c) => c[0]))): void {
+function cases(list: readonly Case[], open: ReadonlySet<string> = OPEN): void {
   for (const c of list) (open.has(c[0]) ? it.fails : it)(c[0], () => expectSealed(c));
 }
 
@@ -49,7 +52,7 @@ describe("PR-03 a name on its own or in another case", () => {
     ["PR-03 two-letter surname (Li)", "Li Wei called. Then Li left.", [" Li left"], { items: [{ text: "Li Wei", type: "PERSON", confidence: "high" }] }],
   ]);
 
-  it.fails("PR-03 follow-up turn: lower-case first name from the thread", async () => {
+  it("PR-03 follow-up turn: lower-case first name from the thread", async () => {
     const first = await seal("Rajesh Kumar hit me in Jodhpur.", RAJESH);
     const r = await seal("what do i tell rajesh now?", { items: [], existing: first.res.draft.entities as EntityMap });
     expect(leaks(r, ["rajesh"])).toEqual([]);
@@ -77,12 +80,12 @@ describe("PR-05 imperfect model spans", () => {
     ["PR-05 diacritics dropped by the model", "I met José García yesterday.", "Jose Garcia", "José"],
   ];
   for (const [id, raw, said, needle] of imperfect) {
-    it.fails(id, async () => {
+    it(id, async () => {
       const r = await seal(raw, { items: [{ text: said, type: "PERSON", confidence: "high" }] });
       expect(leaks(r, [needle]).length === 0 || r.reasons.includes("modelUnclear")).toBe(true);
     });
   }
-  it.fails("PR-05 unknown type label (FULL_NAME)", async () => {
+  it("PR-05 unknown type label (FULL_NAME)", async () => {
     const r = await seal("Rajesh Kumar hit me.", { items: [{ text: "Rajesh Kumar", type: "FULL_NAME", confidence: "high" }] });
     expect(leaks(r, ["Rajesh"]).length === 0 || r.reasons.includes("modelUnclear")).toBe(true);
   });
@@ -93,11 +96,11 @@ describe("PR-06 rules must not undo the model", () => {
 });
 
 describe("PR-07 role hints", () => {
-  it.fails("PR-07 free-text role reaches the legend", async () => {
+  it("PR-07 free-text role reaches the legend", async () => {
     const r = await seal("Dr Mehta treats me.", { items: [{ text: "Dr Mehta", type: "PERSON", role: "the writer's oncologist at Tata Memorial Mumbai", confidence: "high" }] });
     expect(leaks(r, ["Tata Memorial", "oncologist"])).toEqual([]);
   });
-  it.fails("PR-07 Vault role hint with a place reaches the legend", async () => {
+  it("PR-07 Vault role hint with a place reaches the legend", async () => {
     const r = await seal("Dr Shah called me.", { vault: [vaultEntry("d", "Dr Shah", [], "person", false, "my cardiologist at AIIMS Jodhpur")], items: [] });
     expect(leaks(r, ["AIIMS", "Jodhpur"])).toEqual([]);
   });
@@ -140,12 +143,12 @@ describe("PR-10 natural variants of Vault names", () => {
 });
 
 describe("PR-13 restore", () => {
-  it.fails("PR-13 bare tokens are not restored", async () => {
+  it("PR-13 bare tokens are not restored", async () => {
     const r = await seal("Raj Patel (raj.patel@example.com) is my landlord.", { items: [{ text: "Raj Patel", type: "PERSON", confidence: "high" }] });
     const shown = restore("set CONTACT_1=x; file PERSON_1.txt", { entities: r.res.draft.entities, userFirstName: "Maya", writingAsUser: false }).text;
     expect(shown).not.toContain("raj.patel@example.com");
   });
-  it.fails("PR-13 contact legend says which kind of contact", async () => {
+  it("PR-13 contact legend says which kind of contact", async () => {
     const r = await seal("Mail raj.patel@example.com or call +91 98765 43210.", { items: [] });
     expect(r.outbound).toMatch(/email address/);
     expect(r.outbound).toMatch(/phone number/);
@@ -157,7 +160,7 @@ describe("PR-13 restore", () => {
 });
 
 describe("PR-14 remaining gate gaps", () => {
-  it.fails("PR-14 a fake placeholder hides a detected name", async () => {
+  it("PR-14 a fake placeholder hides a detected name", async () => {
     const r = await seal("Rajesh Kumar hit me. See [[KUMAR_1]] and [[RAJESH_2]].", RAJESH);
     expect(leaks(r, ["KUMAR_1", "RAJESH_2"])).toEqual([]);
   });
@@ -165,19 +168,19 @@ describe("PR-14 remaining gate gaps", () => {
 });
 
 describe("UX-13 inputs that trap the user", () => {
-  it.fails("UX-13 a password followed by an ordinary word can be sent", async () => {
+  it("UX-13 a password followed by an ordinary word can be sent", async () => {
     const r = await seal("My password is hunter2 which I set last week.", { items: [] });
     expect(r.blocked).toBe(false);
     expect(r.outbound).not.toContain("hunter2");
   });
-  it.fails("UX-13 a postal code is a place, not a secret", async () => {
+  it("UX-13 a postal code is a place, not a secret", async () => {
     const r = await seal("PIN code 342001", { items: [] });
     expect(r.outbound).not.toMatch(/SECRET_/);
   });
 });
 
 describe("PR-02 Proof sends nothing before the user confirms", () => {
-  it.fails("PR-02 claims reach the web check only after confirmation", async () => {
+  it("PR-02 claims reach the web check only after confirmation", async () => {
     const message = "This is Inspector Rajesh Kumar, Jodhpur Kotwali police. Your son Arjun Rathore was arrested this morning near Sardarpura. Pay Rs 50,000 bail today by UPI to rajeshk@okhdfcbank or he goes to jail. Do not tell anyone.";
     const tactics = JSON.stringify({
       tactics: [{ tactic: "urgency", quote: "today" }, { tactic: "secrecy", quote: "Do not tell anyone" }],
@@ -185,7 +188,17 @@ describe("PR-02 Proof sends nothing before the user confirms", () => {
     });
     const phone = new MockPhoneEngine((id) => (id === "tactics.v1" ? tactics : id === "detect.v1" ? JSON.stringify({ items: [{ text: "Arjun Rathore", type: "PERSON", confidence: "high" }] }) : '{"guesses":[]}'), "available");
     const claimCheck = new MockClaimCheckEngine(() => ({ text: "VERDICT: unsupported\nWHY: none", sources: [], supports: [], webSearchQueries: [] }));
-    await runProof(message, { phone, claimCheck, patterns, vault: [], prompts, config: new AppConfig(), online: true });
+    const deps = { phone, claimCheck, patterns, vault: [], prompts, config: new AppConfig(), online: true };
+    const first = await runProof(message, deps);
+    expect(first.mode).toBe("awaitingConfirm");
     expect(claimCheck.received).toHaveLength(0);
+    // Declining sends nothing.
+    expect((await continueProof(first, deps, { send: false })).mode).toBe("keptOnDevice");
+    expect(claimCheck.received).toHaveLength(0);
+    // Agreeing to one claim sends exactly that one; the UPI ID is sealed in it.
+    const only = new Set([first.pending!.claims[1]!.claim]);
+    await continueProof(first, deps, { send: true, keep: only });
+    expect(claimCheck.received).toHaveLength(1);
+    expect(claimCheck.received[0]!.sealed.value).not.toContain("okhdfcbank");
   });
 });

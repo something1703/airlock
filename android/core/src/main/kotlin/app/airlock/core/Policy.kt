@@ -70,11 +70,8 @@ class PolicyEngine(val dial: DialPreset, val settings: PolicySettings = PolicySe
         return action
     }
 
-    val redTeamMode: RedTeamMode get() = when (dial) {
-        DialPreset.OPEN -> RedTeamMode.OFF
-        DialPreset.BALANCED -> RedTeamMode.SUGGEST
-        DialPreset.STRICT -> RedTeamMode.AUTO_APPLY
-    }
+    /** FX-07: the safer wording is applied by default in Balanced too; Review shows each change with Undo. */
+    val redTeamMode: RedTeamMode get() = if (dial == DialPreset.OPEN) RedTeamMode.OFF else RedTeamMode.AUTO_APPLY
 
     val reviewMode: ReviewMode get() = when (dial) {
         DialPreset.OPEN -> ReviewMode.ONLY_IF_RISK

@@ -7,6 +7,7 @@
 //                     only free ranges leave, never event titles, places or attendees (titles aren't even parsed)
 // Every call asks the user first (ConsentBroker). Every result — including refusals — goes through
 // `EgressGate.sealToolResult` before it is returned to the model (INV-5).
+import { isRoleVocabulary, rewriteRole } from "./sealer";
 import { EngineError, type SealedHistory, type SealedToolResponse, type TaskSpec, type ToolCall, type ToolDeclaration, type ToolEngine, type ToolName } from "./engines";
 import { type EgressGate, GateBlocked } from "./gate";
 import { type EntityMap, type PrivacyCategory, type SealedText, idToken, parsePlaceholderId } from "./types";
@@ -635,6 +636,12 @@ function placeholderOf(v: unknown): string | null {
 /** A role hint in third person ("my landlord" → "the user's landlord"). */
 const thirdPerson = (role: string): string => role.trim().replace(/^my\b/i, "the user's").replace(/^me$/i, "the user");
 
+/** The role as it may leave: only words from the shared role vocabulary (FX-07), else nothing. */
+function vettedRole(hint: string | null | undefined): string | null {
+  if (!hint) return null;
+  return isRoleVocabulary(rewriteRole(hint)) ? thirdPerson(hint) : null;
+}
+
 export const EntityRoleTool: PrivateTool = {
   name: "get_entity_role",
   declaration: TOOL_DECLARATIONS.get_entity_role,
@@ -642,14 +649,14 @@ export const EntityRoleTool: PrivateTool = {
     const id = placeholderOf(args["placeholder"]);
     const e = id ? ctx.entities.get(id) : undefined;
     const label = e ? (e.id === "PERSON_ME" ? "you" : `${CATEGORY_NOUN[e.category]} ${e.id.split("_")[1]}`) : "a placeholder";
-    return { title: `Gemini wants more context about ${label}`, shares: e?.roleHint ? `Only the role you see on the chip (“${thirdPerson(e.roleHint)}”). Never the real name or detail.` : "Only the kind of detail it is. Never the real name or detail." };
+    return { title: `Gemini wants more context about ${label}`, shares: vettedRole(e?.roleHint) ? `Only the role you see on the chip (“${vettedRole(e?.roleHint)}”). Never the real name or detail.` : "Only the kind of detail it is. Never the real name or detail." };
   },
   run: (args, ctx) => {
     const id = placeholderOf(args["placeholder"]);
     const e = id ? ctx.entities.get(id) : undefined;
     if (!id || !e) return { error: "unknown_placeholder" };
     if (e.id === "PERSON_ME") return { placeholder: idToken(id), kind: "person", role: "the user — the person you are helping" };
-    return { placeholder: idToken(id), kind: e.category, role: e.roleHint ? thirdPerson(e.roleHint) : "no further context available" };
+    return { placeholder: idToken(id), kind: e.category, role: vettedRole(e.roleHint) ?? "no further context available" };
   },
 };
 

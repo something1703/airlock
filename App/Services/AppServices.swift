@@ -89,7 +89,7 @@ struct AppServices: Sendable {
     }
 
     /// In-memory services on demo engines (previews, tests).
-    static func preview(latency: Duration = .milliseconds(150)) -> AppServices {
+    static func preview(latency: Duration = .milliseconds(150), phone: PhoneAvailability = .available) -> AppServices {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("airlock-preview-\(UUID().uuidString)")
         let keys = InMemoryKeyProvider()
         let config = AppConfig()
@@ -97,8 +97,8 @@ struct AppServices: Sendable {
         let prompts = (try? PromptLibrary()) ?? PreviewFallback.prompts
         let patterns = (try? PatternDetector.bundled()) ?? PreviewFallback.patterns
         return AppServices(
-            mode: .demo(noFirebase: false), config: config, prompts: prompts, patterns: patterns, engines: DemoEngines.make(latency: latency),
-            availability: { .available }, stores: AirlockStores(directory: dir.appendingPathComponent("store"), keys: keys),
+            mode: .demo(noFirebase: false), config: config, prompts: prompts, patterns: patterns, engines: DemoEngines.make(latency: latency, phone: phone),
+            availability: { phone }, stores: AirlockStores(directory: dir.appendingPathComponent("store"), keys: keys),
             conversations: ConversationStore(directory: dir.appendingPathComponent("conversations"), keys: keys), persistent: true, demoScript: nil)
     }
 }

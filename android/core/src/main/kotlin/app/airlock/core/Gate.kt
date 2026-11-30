@@ -29,8 +29,8 @@ fun sha256Hex(s: String): String =
  * Stage 9 — the egress gate (port of gate.ts / EgressGate.swift). **The only creator of [GateToken] and
  * [SealedText]** (INV-2; `SealedTextConstructionTest` enforces it). Deterministic; all of G1–G7 must pass or
  * nothing is produced: G6 normal form + no mixed-script words · G1 no Vault name/alias (unless revealed) ·
- * G2 no entity surface form, partial name or distinctive word · G3 no contact/ID/secret/address pattern (unless
- * kept) · G4 every placeholder canonical and explained · G5 legend lines clean · G7 size. G1/G2/G5 also run on
+ * G2 no entity surface form, partial name or distinctive word · G3 no contact/ID/secret/address pattern and no sealed
+ * contact/ID/secret in another spelling (unless kept) · G4 every placeholder canonical and explained · G5 legend lines clean · G7 size. G1/G2/G5 also run on
  * the homoglyph skeleton. The same checks run on tool results (INV-5).
  */
 class EgressGate(
@@ -74,7 +74,9 @@ class EgressGate(
         }
 
         val terms = protectedTerms(entities, revealed)
-        val masked = maskPlaceholders(text)
+        val legendIds = legend.mapTo(LinkedHashSet()) { it.placeholder }
+        val known = LinkedHashSet(legendIds).apply { addAll(entities.keys()) }
+        val masked = maskPlaceholders(text, known)
 
         // G1 / G2 — on the text and its homoglyph skeleton.
         hits.addAll(termHits(masked, terms, null))
@@ -84,9 +86,18 @@ class EgressGate(
             if (blocksPattern(p) && FoldedSearch.fold(p.text) !in kept) hit(GateCheckId.G3, p.category, p.span, null)
         }
 
+        // G3 — a sealed contact, ID or secret must not reappear in another spelling (separators, case, spelled out).
+        val respeller = Mentions.Respeller(masked)
+        for (e in entities.sorted()) {
+            if (!e.action.mustNotEgress || (e.category != PrivacyCategory.CONTACT && e.category != PrivacyCategory.ID && e.category != PrivacyCategory.SECRET)) continue
+            if (e.vaultEntryId != null && e.vaultEntryId in revealed) continue
+            for (form in e.surfaceForms) {
+                if (FoldedSearch.fold(form) in kept) continue
+                for (span in respeller.ranges(form)) hit(GateCheckId.G3, e.category, span, null)
+            }
+        }
+
         // G4 — placeholders canonical and explained.
-        val legendIds = legend.mapTo(LinkedHashSet()) { it.placeholder }
-        val known = LinkedHashSet(legendIds).apply { addAll(entities.keys()) }
         val tokens = PlaceholderParser(known).tokens(text)
         for (t in tokens) {
             val explained = if (requireLegend) t.id in legendIds else entities.has(t.id)
@@ -112,7 +123,10 @@ class EgressGate(
         val terms = ArrayList<Term>()
         for (entry in vault) {
             if (entry.id in revealed) continue
-            for (t in entry.allTerms()) if (t.length >= 2) terms.add(Term(t, TermCheck.G1, entry.category, false))
+            val parts = Terms.nameParts(entry.allTerms(), entry.category, true)
+            val sensitive = parts.filter { it.caseSensitive }.mapTo(HashSet()) { it.text }
+            for (t in entry.allTerms()) if (t.length >= 2) terms.add(Term(t, TermCheck.G1, entry.category, t in sensitive))
+            for (part in parts) terms.add(Term(part.text, TermCheck.G1, entry.category, part.caseSensitive))
         }
         for (e in entities.sorted()) {
             if (!e.action.mustNotEgress) continue
@@ -142,13 +156,18 @@ class EgressGate(
     }
 
     companion object {
-        private val CANONICAL_TOKEN = Regex("\\[\\[[A-Z]+_(?:[0-9]+|ME)\\]\\]")
+        private val CANONICAL_TOKEN = Regex("\\[\\[([A-Z]+_(?:[0-9]+|ME))\\]\\]")
 
         private fun outboundOf(text: String, legend: List<LegendLine>): String =
             if (legend.isEmpty()) text else text + "\n\n" + legend.joinToString("\n") { it.rendered() }
 
-        /** Canonical placeholder tokens replaced by spaces of equal length, so term/pattern searches never match inside our own tokens. */
-        private fun maskPlaceholders(text: String): String = CANONICAL_TOKEN.replace(text) { " ".repeat(it.value.length) }
+        /**
+         * This draft's own placeholders become quote marks of the same length: a boundary for every rule and never a value, so
+         * term/pattern searches never match inside our own tokens and a "password is …" rule can't re-fire on the next word
+         * after its secret was sealed. Anything else shaped like a placeholder ("[[KUMAR_1]]") is ordinary text and stays.
+         */
+        private fun maskPlaceholders(text: String, known: Set<String>): String =
+            CANONICAL_TOKEN.replace(text) { if (it.groupValues[1] in known) "\"".repeat(it.value.length) else it.value }
 
         private fun blocksPattern(c: Candidate): Boolean = when (c.category) {
             PrivacyCategory.CONTACT, PrivacyCategory.ID, PrivacyCategory.SECRET -> true

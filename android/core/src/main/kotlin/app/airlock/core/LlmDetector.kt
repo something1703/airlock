@@ -8,6 +8,8 @@ data class LLMDetectionReport(
     val failedChunks: List<Int> = emptyList(),
     val refusedChunks: List<Int> = emptyList(),
     val hallucinatedDropped: Int = 0,
+    /** Names, organisations or places the model reported that could not be found in the text, or whose type label was unusable (FX-05). */
+    val unclear: Int = 0,
     val repairsUsed: Int = 0,
     val unavailable: PhoneAvailability? = null,
     val chunkCount: Int = 0,
@@ -84,11 +86,12 @@ class LLMDetector(
         val failed = ArrayList<Int>()
         val refused = ArrayList<Int>()
         var hallucinated = 0
+        var unclear = 0
         var repairs = 0
         var unavailable: PhoneAvailability? = null
         var chunkCount = 0
         val generals = LinkedHashMap<String, String>()
-        fun report() = LLMDetectionReport(candidates.toList(), failed.toList(), refused.toList(), hallucinated, repairs, unavailable, chunkCount, generals.toMap())
+        fun report() = LLMDetectionReport(candidates.toList(), failed.toList(), refused.toList(), hallucinated, unclear, repairs, unavailable, chunkCount, generals.toMap())
     }
 
     private sealed interface Outcome {
@@ -212,10 +215,22 @@ class LLMDetector(
         for (item in items) {
             // A mask token ("[email]") the model echoed back is not a detail.
             if (MASK_ECHO.matches(Js.trim(item.text))) continue
-            val category = CATEGORY[item.type] ?: continue
+            val trimmed = Js.trim(item.text)
+            var category = categoryOf(item.type)
+            if (category == null) {
+                // An unusable label on something name-shaped must not vanish silently (FX-05).
+                if (NAME_SHAPED.matcher(trimmed).find()) acc.unclear++
+                continue
+            }
+            // A "health" label on a person-shaped name ("Dr Mehta") is a person; Balanced would otherwise keep it.
+            if (category == PrivacyCategory.HEALTH && TITLE.matcher(trimmed).find()) category = PrivacyCategory.PERSON
+            // A length of time is not a date; an amount of money is not an ID. Both identify nobody.
+            if (category == PrivacyCategory.DATE && isDuration(item.text)) continue
+            if (category == PrivacyCategory.ID && Money.findMoney(trimmed).any { it.span.start == 0 && it.span.end == trimmed.length }) continue
             val ranges = occurrences(item.text, chunk.text)
             if (ranges.isEmpty()) {
                 acc.hallucinated++
+                if (category == PrivacyCategory.PERSON || category == PrivacyCategory.ORG || category == PrivacyCategory.LOCATION) acc.unclear++
                 continue
             }
             if (item.general != null && (category == PrivacyCategory.ORG || category == PrivacyCategory.LOCATION || category == PrivacyCategory.HEALTH)) {
@@ -223,7 +238,7 @@ class LLMDetector(
             }
             val subtype = when (category) {
                 PrivacyCategory.LOCATION -> if (Js.any(item.text, Js::isN)) "address" else "place"
-                PrivacyCategory.DATE -> "dob"
+                PrivacyCategory.DATE -> if (item.type.contains("DOB") || item.type.contains("BIRTH")) "dob" else "date"
                 else -> null
             }
             for (r in ranges) {
@@ -283,7 +298,63 @@ class LLMDetector(
             "HEALTH" to PrivacyCategory.HEALTH, "MEDICAL" to PrivacyCategory.HEALTH, "SECRET" to PrivacyCategory.SECRET, "PASSWORD" to PrivacyCategory.SECRET,
         )
 
-        /** Word-bounded occurrences: exact case first, then case-insensitive (boundaries judged on the original text). */
+        private fun has(words: List<String>, vararg w: String): Boolean = w.any { it in words }
+
+        /** Exact label, else by containment ("FULL_NAME", "PERSON NAME" → person). Null if nothing fits. */
+        fun categoryOf(type: String): PrivacyCategory? {
+            CATEGORY[type]?.let { return it }
+            val t = Js.trim(NOT_UPPER.replace(type, " "))
+            if (t.isEmpty()) return null
+            val words = t.split(" ")
+            return when {
+                has(words, "DOB", "BIRTH", "BIRTHDAY", "BIRTHDATE") -> PrivacyCategory.DATE
+                has(words, "PERSON", "NAME", "PEOPLE", "INDIVIDUAL") -> PrivacyCategory.PERSON
+                has(words, "ORG", "ORGANIZATION", "ORGANISATION", "COMPANY", "EMPLOYER", "INSTITUTION") -> PrivacyCategory.ORG
+                // Contact before location: "EMAIL ADDRESS" is a contact, not a place.
+                has(words, "EMAIL", "PHONE", "CONTACT", "URL", "HANDLE") -> PrivacyCategory.CONTACT
+                has(words, "LOCATION", "LOC", "PLACE", "ADDRESS", "CITY", "STREET") -> PrivacyCategory.LOCATION
+                has(words, "PASSWORD", "SECRET", "PIN", "OTP") -> PrivacyCategory.SECRET
+                has(words, "ID", "NUMBER", "ACCOUNT") -> PrivacyCategory.ID
+                has(words, "DATE") -> PrivacyCategory.DATE
+                has(words, "HEALTH", "MEDICAL", "DIAGNOSIS", "CONDITION") -> PrivacyCategory.HEALTH
+                else -> null
+            }
+        }
+
+        private val NOT_UPPER = Regex("[^A-Z]+")
+        // JS `/…/iu` sources, translated by Js.pattern so case folding and `\s` match JavaScript.
+        private val TITLE = Js.pattern("^(?:mr|mrs|ms|miss|mx|dr|prof|sir|madam|shri|smt|sri)\\.?\\s+", ignoreCase = true)
+        private val DURATION = Js.pattern(
+            "^(?:(?:about|around|within|over|under|nearly|almost)\\s+)?(?:\\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|few|several|couple of)" +
+                "\\s*(?:-\\s*)?(?:second|minute|hour|day|night|week|fortnight|month|quarter|year|decade)s?$",
+            ignoreCase = true,
+        )
+
+        /** A single capitalised word or two to four of them: shaped like a person's name. */
+        private val NAME_SHAPED = Js.pattern("^(?:\\p{Lu}[\\p{L}\\p{M}'’.-]*)(?:\\s+\\p{Lu}[\\p{L}\\p{M}'’.-]*){0,3}$")
+
+        /** "14 days", "two weeks": a length of time, not a date — it identifies nobody. */
+        fun isDuration(s: String): Boolean = DURATION.matcher(Js.trim(s)).find()
+
+        private fun straighten(s: String): String {
+            val sb = StringBuilder(s.length)
+            for (c in s) {
+                sb.append(
+                    when (c) {
+                        '\u2018', '\u2019', '\u02BC', '\u2032' -> '\''
+                        '\u201C', '\u201D' -> '"'
+                        else -> c
+                    },
+                )
+            }
+            return sb.toString()
+        }
+
+        /**
+         * Word-bounded occurrences of what the model returned. Tried in order, first hit wins: exact; lower-cased;
+         * folded (case, diacritics, width, any run of whitespace incl. line breaks; curly apostrophes); the same without
+         * a leading title ("Mr. Rajesh Kumar" → "Rajesh Kumar"). Boundaries are judged on the original text.
+         */
         fun occurrences(needle: String, hay: String): List<TextSpan> {
             fun scan(h: String, n: String): List<TextSpan> {
                 val out = ArrayList<TextSpan>()
@@ -299,7 +370,13 @@ class LLMDetector(
             val exact = scan(hay, needle)
             if (exact.isNotEmpty()) return exact
             val lower = hay.lowercase()
-            return if (lower.length == hay.length) scan(lower, needle.lowercase()) else emptyList()
+            val ci = if (lower.length == hay.length) scan(lower, needle.lowercase()) else emptyList()
+            if (ci.isNotEmpty()) return ci
+            val straight = straighten(needle)
+            val folded = FoldedSearch.ranges(straight, hay)
+            if (folded.isNotEmpty()) return folded
+            val bare = TITLE.matcher(straight).replaceFirst("")
+            return if (bare != straight && Js.trim(bare).length >= 2) FoldedSearch.ranges(bare, hay) else emptyList()
         }
     }
 }

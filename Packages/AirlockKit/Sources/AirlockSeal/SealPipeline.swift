@@ -58,6 +58,9 @@ public enum ReviewReason: Sendable, Hashable {
     case llmFailed(chunks: [Int])
     /// Sections Apple's guardrails declined (UI: "please review that section yourself").
     case refused(chunks: [Int])
+    /// The model named a person, organisation or place that isn't in the text, or gave a name an unusable
+    /// label (FX-05). Always forces review: something it noticed may not be protected.
+    case modelUnclear(count: Int)
     case lowConfidence
     case ambiguous
     case secretsFound
@@ -93,9 +96,11 @@ public struct SealResult: Sendable {
     public let timings: SealTimings
     /// Every risk the red-team raised (Risk cards).
     public let risks: [Risk]
-    /// Risks whose suggestion is in the draft (auto-applied in Strict, or accepted in Review).
+    /// Risks whose suggestion is in the draft (applied by default in Balanced and Strict, or accepted in Review).
     public let acceptedRisks: [Risk]
     public let redTeamUnavailable: Bool
+    /// Every detection that went into `merge` (what "Protect this" re-merges with the user's mark added).
+    public let candidates: [Candidate]
     /// Staged mode: the red-team check is still running; sending must wait (FX-02).
     public var redTeamPending = false
 
@@ -137,7 +142,7 @@ public actor SealPipeline {
     }
 
     /// Like `run`, but returns the draft as soon as it is sealed (`redTeamPending == true`) and the full result via
-    /// `later`: risk cards in Balanced, and in Strict the draft with the red-team's rewrites applied (`acceptedRisks`).
+    /// `later`: the draft with the red-team's rewrites applied (`acceptedRisks`), plus cards for risks it had no rewrite for.
     /// Nothing may be sent while `redTeamPending` is true. `later` is nil when there is no red-team check to wait for.
     public func runStaged(
         _ raw: RawText, existing: EntityMap = EntityMap(), overrides: [PlaceholderID: UserOverride] = [:],
@@ -159,6 +164,8 @@ public actor SealPipeline {
 
         // D1–D3 (deterministic), then D4 on device.
         var candidates = VaultMatcher(entries: vault).detect(in: text) + patterns.detect(in: text)
+        // A contact, ID or secret the rules found, written again in another spelling, is the same detail (FX-09).
+        candidates += Mentions.expandValues(in: text, candidates: candidates)
         if settings.nlTaggerEnabled { candidates += NLDetector.detect(in: text) }
         let rulesDone = clock.now
         timings.rules = rulesDone - start
@@ -170,6 +177,8 @@ public actor SealPipeline {
         timings.detectCalls = await meter.calls("detect")
         timings.repairCalls = await meter.calls("detect-repair")
         candidates += report.candidates
+        // A detected name's words on their own, in any letter case, are the same entity (FX-03).
+        candidates += Mentions.expandNames(in: text, candidates: candidates, existing: existing)
 
         let merge = Merger.merge(candidates, in: text, existing: existing, vault: vault)
         let policy = PolicyEngine(dial: settings.dial, settings: settings.policy)
@@ -205,7 +214,7 @@ public actor SealPipeline {
         var draft = Sealer(policy: policy, patterns: patterns, today: settings.today).draft(
             normalised, merge: merge, overrides: overrides, rewrites: rewrites)
 
-        // Stage 7 — red-team (phone-only). Strict auto-applies; Balanced returns Risk cards.
+        // Stage 7 — red-team (phone-only). Balanced and Strict apply its rewrites; Review lists each with Undo (FX-07).
         var risks: [Risk] = []
         var accepted: [Risk] = []
         var redTeamUnavailable = false
@@ -215,7 +224,7 @@ public actor SealPipeline {
                 let redStart = clock.now
                 let callsBefore = await meter.calls()
                 if staged {
-                    // The user can start reading now; the red-team's cards (Balanced) or rewrites (Strict) arrive later.
+                    // The user can start reading now; the red-team's rewrites and cards arrive later.
                     var early = timings
                     early.total = clock.now - start
                     early.firstModelOutput = await meter.firstModelOutput
@@ -224,10 +233,10 @@ public actor SealPipeline {
                         SealResult(
                             normalised: normalised, merge: merge, draft: draft, reasons: [], requiresReview: false, detection: report,
                             rewrites: rewrites, sealDuration: early.total, timings: early, risks: [], acceptedRisks: [],
-                            redTeamUnavailable: false, redTeamPending: true),
+                            redTeamUnavailable: false, candidates: candidates, redTeamPending: true),
                         mode: policy.reviewMode)
                     let (sealed, mode, rounds, summary, reviewMode) = (draft, policy.redTeamMode, settings.redTeamRounds, settings.taskSummary, policy.reviewMode)
-                    let (prompts, patterns) = (self.prompts, self.patterns)
+                    let (prompts, patterns, detected) = (self.prompts, self.patterns, candidates)
                     let later = Task {
                         let rt = await RedTeam(phone: meter, prompts: prompts, patterns: patterns)
                             .run(sealed, mode: mode, maxRounds: rounds, taskSummary: summary)
@@ -238,7 +247,7 @@ public actor SealPipeline {
                             SealResult(
                                 normalised: normalised, merge: merge, draft: rt.draft, reasons: [], requiresReview: false, detection: report,
                                 rewrites: rewrites, sealDuration: early.total, timings: t, risks: rt.risks, acceptedRisks: rt.applied,
-                                redTeamUnavailable: rt.unavailable, redTeamPending: false),
+                                redTeamUnavailable: rt.unavailable, candidates: detected, redTeamPending: false),
                             mode: reviewMode)
                     }
                     return (first, later)
@@ -262,7 +271,8 @@ public actor SealPipeline {
         Self.log(timings)
         var result = SealResult(
             normalised: normalised, merge: merge, draft: draft, reasons: [], requiresReview: false, detection: report, rewrites: rewrites,
-            sealDuration: sealDuration, timings: timings, risks: risks, acceptedRisks: accepted, redTeamUnavailable: redTeamUnavailable)
+            sealDuration: sealDuration, timings: timings, risks: risks, acceptedRisks: accepted, redTeamUnavailable: redTeamUnavailable,
+            candidates: candidates)
         result = Self.finalised(result, mode: policy.reviewMode)
         progress(.done)
         return (result, nil)
@@ -284,7 +294,55 @@ public actor SealPipeline {
             normalised: r.normalised, merge: r.merge, draft: r.draft, reasons: reasons, requiresReview: requiresReview(reasons, mode: mode),
             detection: r.detection, rewrites: r.rewrites, sealDuration: r.sealDuration, timings: r.timings, risks: r.risks,
             acceptedRisks: r.acceptedRisks,
-            redTeamUnavailable: r.redTeamUnavailable, redTeamPending: r.redTeamPending)
+            redTeamUnavailable: r.redTeamUnavailable, candidates: r.candidates, redTeamPending: r.redTeamPending)
+    }
+
+    /// "Protect this": the user marks a phrase the detectors missed (essential when the on-device model is
+    /// unavailable — INV-9). Every word-bounded occurrence becomes a `user` detection (highest merge priority),
+    /// then the text is re-merged with the current entities as `existing`, so every placeholder keeps its number
+    /// and the user's earlier toggles still point at the same details. No model call.
+    ///
+    /// Returns nil — nothing changed — when the phrase is blank or not in the text, or the category is `.quasi`
+    /// (not markable). Otherwise the resealed result and the overrides to keep using: what the user marked
+    /// becomes a placeholder (restorable in the answer), not a generalisation.
+    public func protect(
+        _ result: SealResult, phrase: String, as category: PrivacyCategory, overrides: [PlaceholderID: UserOverride],
+        acceptedRisks: [Risk]? = nil
+    ) -> (result: SealResult, overrides: [PlaceholderID: UserOverride])? {
+        guard category != .quasi else { return nil }
+        let text = result.normalised.text
+        let needle = JSText.trim(phrase)
+        let spans = needle.isEmpty ? [] : FoldedSearch.ranges(of: needle, in: text)
+        guard !spans.isEmpty else { return nil }
+        let added = spans.compactMap { span in
+            text.substring(utf16: span).map { Candidate(span: span, text: $0, category: category, detector: .user, confidence: .high) }
+        }
+        let candidates = result.candidates + added
+        let merge = Merger.merge(candidates, in: text, existing: result.merge.entities, vault: vault)
+        var next = overrides
+        for mention in merge.mentions where added.contains(where: { $0.span == mention.span }) && next[mention.entityID] == nil {
+            next[mention.entityID] = UserOverride(action: .placeholder, revealThisTime: false)
+        }
+        let remerged = SealResult(
+            normalised: result.normalised, merge: merge, draft: result.draft, reasons: result.reasons, requiresReview: result.requiresReview,
+            detection: result.detection, rewrites: result.rewrites, sealDuration: result.sealDuration, timings: result.timings,
+            risks: result.risks, acceptedRisks: result.acceptedRisks, redTeamUnavailable: result.redTeamUnavailable, candidates: candidates,
+            redTeamPending: result.redTeamPending)
+        return (reseal(remerged, overrides: next, acceptedRisks: acceptedRisks), next)
+    }
+
+    /// The red-team's outcome (`full`, from `runStaged`'s `later`) joined with what the user changed while it ran:
+    /// "Protect this" re-merges, so the merge and detections come from `current`; chip edits and accepted or undone
+    /// rewrites are re-applied on top. No model call.
+    public func join(
+        _ full: SealResult, onto current: SealResult, overrides: [PlaceholderID: UserOverride], acceptedRisks: [Risk]
+    ) -> SealResult {
+        let merged = SealResult(
+            normalised: full.normalised, merge: current.merge, draft: full.draft, reasons: full.reasons, requiresReview: full.requiresReview,
+            detection: full.detection, rewrites: full.rewrites, sealDuration: full.sealDuration, timings: full.timings, risks: full.risks,
+            acceptedRisks: full.acceptedRisks, redTeamUnavailable: full.redTeamUnavailable, candidates: current.candidates,
+            redTeamPending: full.redTeamPending)
+        return reseal(merged, overrides: overrides, acceptedRisks: acceptedRisks)
     }
 
     /// Re-applies Review edits without calling the model again (chip toggles and "Use suggestion"
@@ -300,7 +358,8 @@ public actor SealPipeline {
                 normalised: result.normalised, merge: result.merge, draft: draft, reasons: [], requiresReview: false,
                 detection: result.detection, rewrites: result.rewrites, sealDuration: result.sealDuration, timings: result.timings,
                 risks: result.risks,
-                acceptedRisks: accepted, redTeamUnavailable: result.redTeamUnavailable, redTeamPending: result.redTeamPending),
+                acceptedRisks: accepted, redTeamUnavailable: result.redTeamUnavailable, candidates: result.candidates,
+                redTeamPending: result.redTeamPending),
             mode: policy.reviewMode)
     }
 
@@ -351,6 +410,7 @@ public actor SealPipeline {
         if let a = report.unavailable { reasons.append(.phoneUnavailable(a)) }
         if !report.failedChunks.isEmpty { reasons.append(.llmFailed(chunks: report.failedChunks)) }
         if !report.refusedChunks.isEmpty { reasons.append(.refused(chunks: report.refusedChunks)) }
+        if report.unclear > 0 { reasons.append(.modelUnclear(count: report.unclear)) }
         let present = Set(merge.mentions.map(\.entityID))
         let lowConfidenceSealed = present.contains { id in
             guard let e = draft.entities[id] else { return false }
@@ -365,7 +425,7 @@ public actor SealPipeline {
     static func requiresReview(_ reasons: [ReviewReason], mode: ReviewMode) -> Bool {
         let forced = reasons.contains {
             switch $0 {
-            case .phoneUnavailable, .llmFailed, .refused, .secretsFound, .ambiguous, .risks, .redTeamUnavailable: true
+            case .phoneUnavailable, .llmFailed, .refused, .modelUnclear, .secretsFound, .ambiguous, .risks, .redTeamUnavailable: true
             case .lowConfidence: false
             }
         }

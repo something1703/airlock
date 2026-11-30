@@ -2,6 +2,10 @@ import { useState } from "react";
 import { useAirlock, useSession } from "../../app/context";
 import type { TaskKind } from "../../engine/answer";
 import { OnDeviceStatus } from "./OnDeviceStatus";
+import { Banner } from "../components";
+
+/** Leaves room for placeholders and the legend under the gate's 40,000-character limit. */
+const MAX_SEAL_CHARS = 36_000;
 import { CheckScamButton } from "./Proof";
 import { IconArrow, IconCloud, IconDevice, IconFreeTime, IconSparkle } from "../icons";
 
@@ -46,6 +50,7 @@ export function Ask() {
   const s = useSession();
   const { threads } = useAirlock();
   const [text, setText] = useState("");
+  const tooLong = text.length > MAX_SEAL_CHARS;
   const [task, setTask] = useState<TaskKind>(TASKS[0]!.task);
   const local = s.staysOnDevice(task, text);
 
@@ -63,8 +68,9 @@ export function Ask() {
         ))}
       </div>
       {task.kind === "meeting" && <MeetingHint />}
+      {tooLong && <Banner tone="warn" title={`This is ${text.length.toLocaleString()} characters. Airlock can seal about ${MAX_SEAL_CHARS.toLocaleString()} at a time.`}>Send it in parts, so nothing is cut off without you knowing.</Banner>}
       <div className="row">
-        <button className="btn btn-primary" disabled={!text.trim()} onClick={() => void s.submit(text, task)}><span className="row" style={{ gap: 8 }}>{local ? "Answer on this device" : "Seal on this device"} <IconArrow size={16} /></span></button>
+        <button className="btn btn-primary" disabled={!text.trim() || tooLong} onClick={() => void s.submit(text, task)}><span className="row" style={{ gap: 8 }}>{local ? "Answer on this device" : "Seal on this device"} <IconArrow size={16} /></span></button>
         <CheckScamButton text={text} />
         <button className="btn btn-ghost" onClick={() => { setText(SAMPLE); s.warmUp(); }}><span className="row" style={{ gap: 6 }}><IconSparkle size={16} /> Try a sample (fictional)</span></button>
       </div>

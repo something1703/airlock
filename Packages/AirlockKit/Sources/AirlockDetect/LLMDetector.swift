@@ -12,6 +12,9 @@ public struct LLMDetectionReport: Sendable, Hashable {
     public var refusedChunks: [Int] = []
     /// Model "found" text that isn't in the input — dropped (local metric only).
     public var hallucinatedDropped = 0
+    /// Names, organisations or places the model reported that could not be found in the text, or whose type
+    /// label was unusable (FX-05). Any value above zero forces review (`ReviewReason.modelUnclear`).
+    public var unclear = 0
     public var repairsUsed = 0
     /// Set if the phone model was unavailable; detection fell back to rules.
     public var unavailable: PhoneAvailability?
@@ -229,51 +232,111 @@ public struct LLMDetector: Sendable {
         return nil
     }
 
+    /// Exact label, else by containment ("FULL_NAME", "PERSON NAME" → person). Nil if nothing fits.
     static func category(_ type: String) -> PrivacyCategory? {
         switch type {
-        case "PERSON", "NAME": .person
-        case "ORG", "ORGANIZATION", "ORGANISATION", "COMPANY": .org
-        case "LOCATION", "LOC", "PLACE", "ADDRESS": .location
-        case "CONTACT", "EMAIL", "PHONE": .contact
-        case "ID", "NUMBER": .id
-        case "DATE", "DOB": .date
-        case "HEALTH", "MEDICAL": .health
-        case "SECRET", "PASSWORD": .secret
-        default: nil
+        case "PERSON", "NAME": return .person
+        case "ORG", "ORGANIZATION", "ORGANISATION", "COMPANY": return .org
+        case "LOCATION", "LOC", "PLACE", "ADDRESS": return .location
+        case "CONTACT", "EMAIL", "PHONE": return .contact
+        case "ID", "NUMBER": return .id
+        case "DATE", "DOB": return .date
+        case "HEALTH", "MEDICAL": return .health
+        case "SECRET", "PASSWORD": return .secret
+        default: break
+        }
+        let words = Set(type.unicodeScalars.split { !("A"..."Z").contains($0) }.map { String(String.UnicodeScalarView($0)) })
+        if words.isEmpty { return nil }
+        func has(_ w: String...) -> Bool { w.contains(where: words.contains) }
+        if has("DOB", "BIRTH", "BIRTHDAY", "BIRTHDATE") { return .date }
+        if has("PERSON", "NAME", "PEOPLE", "INDIVIDUAL") { return .person }
+        if has("ORG", "ORGANIZATION", "ORGANISATION", "COMPANY", "EMPLOYER", "INSTITUTION") { return .org }
+        // Contact before location: "EMAIL ADDRESS" is a contact, not a place.
+        if has("EMAIL", "PHONE", "CONTACT", "URL", "HANDLE") { return .contact }
+        if has("LOCATION", "LOC", "PLACE", "ADDRESS", "CITY", "STREET") { return .location }
+        if has("PASSWORD", "SECRET", "PIN", "OTP") { return .secret }
+        if has("ID", "NUMBER", "ACCOUNT") { return .id }
+        if has("DATE") { return .date }
+        if has("HEALTH", "MEDICAL", "DIAGNOSIS", "CONDITION") { return .health }
+        return nil
+    }
+
+    private final class Shapes: @unchecked Sendable {
+        // NSRegularExpression is immutable and thread-safe. `\s` and `\d` are spelled out because ICU's are wider
+        // than JavaScript's (docs/API-NOTES.md, "Porting the reference engine").
+        static let shared = Shapes()
+        static let space = #"[\t\n\u000B\f\r    -     　﻿]"#
+        /// A leading courtesy title ("Mr. ", "Dr ").
+        let title = try? NSRegularExpression(
+            pattern: #"^(?:mr|mrs|ms|miss|mx|dr|prof|sir|madam|shri|smt|sri)\.?"# + space + "+", options: [.caseInsensitive])
+        let duration = try? NSRegularExpression(
+            pattern: #"^(?:(?:about|around|within|over|under|nearly|almost)"# + space + #"+)?"#
+                + #"(?:[0-9]+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|few|several|couple of)"#
+                + space + #"*(?:-"# + space + #"*)?(?:second|minute|hour|day|night|week|fortnight|month|quarter|year|decade)s?\z"#,
+            options: [.caseInsensitive])
+        /// A single capitalised word or two to four of them: shaped like a person's name.
+        let nameShaped = try? NSRegularExpression(
+            pattern: #"^(?:\p{Lu}[\p{L}\p{M}'’.-]*)(?:"# + space + #"+\p{Lu}[\p{L}\p{M}'’.-]*){0,3}\z"#)
+
+        func test(_ regex: NSRegularExpression?, _ s: String) -> Bool {
+            guard let regex else { return false }
+            return regex.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil
         }
     }
 
-    /// Finds every occurrence of each item in the chunk (exact case first, then case-insensitive).
+    /// "14 days", "two weeks": a length of time, not a date — it identifies nobody.
+    static func isDuration(_ s: String) -> Bool { Shapes.shared.test(Shapes.shared.duration, JSText.trim(s)) }
+
+    static func startsWithTitle(_ s: String) -> Bool { Shapes.shared.test(Shapes.shared.title, s) }
+
+    /// `s` without a leading courtesy title.
+    static func withoutTitle(_ s: String) -> String {
+        guard let regex = Shapes.shared.title else { return s }
+        let ns = s as NSString
+        guard let m = regex.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return s }
+        return ns.substring(from: m.range.length)
+    }
+
+    /// Turns what the model returned into candidates, each an exact substring of the chunk.
     private func locate(_ items: [Item], in chunk: Chunk, report: inout LLMDetectionReport) -> [Candidate] {
-        let ns = chunk.text as NSString
         var out: [Candidate] = []
         for item in items {
             // A mask token ("[email]") the model echoed back is not a detail.
-            let t = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.hasPrefix("["), t.hasSuffix("]"), !t.dropFirst().dropLast().contains("]") { continue }
-            guard let category = Self.category(item.type) else { continue }
-            var ranges = Self.occurrences(of: item.text, in: ns, options: [])
-            if ranges.isEmpty { ranges = Self.occurrences(of: item.text, in: ns, options: [.caseInsensitive]) }
+            let t = JSText.trim(item.text)
+            if t.hasPrefix("["), t.hasSuffix("]"), t.utf16.count >= 2, !t.dropFirst().dropLast().contains("]") { continue }
+            guard var category = Self.category(item.type) else {
+                // An unusable label on something name-shaped must not vanish silently (FX-05).
+                if Shapes.shared.test(Shapes.shared.nameShaped, t) { report.unclear += 1 }
+                continue
+            }
+            // A "health" label on a person-shaped name ("Dr Mehta") is a person; Balanced would otherwise keep it.
+            if category == .health, Self.startsWithTitle(t) { category = .person }
+            // A length of time is not a date; an amount of money is not an ID. Both identify nobody.
+            if category == .date, Self.isDuration(item.text) { continue }
+            if category == .id, MoneyBucketer.find(in: t).contains(where: { $0.span.start == 0 && $0.span.end == t.utf16.count }) { continue }
+            let ranges = Self.occurrences(of: item.text, in: chunk.text)
             guard !ranges.isEmpty else {
                 report.hallucinatedDropped += 1
+                if category == .person || category == .org || category == .location { report.unclear += 1 }
                 continue
             }
             if let g = item.general, category == .org || category == .location || category == .health {
                 let k = Self.generalKey(category, item.text)
                 if report.generals[k] == nil { report.generals[k] = g }
             }
+            // Only a date the model called a birth date is one; any other date keeps the plain subtype.
             let subtype: String? =
                 switch category {
-                case .location: item.text.contains(where: \.isNumber) ? "address" : "place"
-                case .date: "dob"
+                case .location: item.text.unicodeScalars.contains(where: JSText.isNumber) ? "address" : "place"
+                case .date: item.type.contains("DOB") || item.type.contains("BIRTH") ? "dob" : "date"
                 default: nil
                 }
             for r in ranges {
-                let span = TextSpan(start: chunk.span.start + r.location, end: chunk.span.start + r.location + r.length)
+                guard let value = chunk.text.substring(utf16: r) else { continue }
                 out.append(
                     Candidate(
-                        span: span, text: ns.substring(with: r), category: category, subtype: subtype, detector: .llm,
-                        confidence: item.confidence, roleHint: item.role, sameAs: item.sameAs))
+                        span: TextSpan(start: chunk.span.start + r.start, end: chunk.span.start + r.end), text: value, category: category,
+                        subtype: subtype, detector: .llm, confidence: item.confidence, roleHint: item.role, sameAs: item.sameAs))
             }
         }
         return out
@@ -315,18 +378,39 @@ public struct LLMDetector: Sendable {
         }
     }
 
-    static func occurrences(of needle: String, in ns: NSString, options: NSString.CompareOptions) -> [NSRange] {
-        var ranges: [NSRange] = []
-        var start = 0
-        while start < ns.length {
-            let r = ns.range(of: needle, options: options, range: NSRange(location: start, length: ns.length - start))
-            guard r.location != NSNotFound, r.length > 0 else { break }
-            if FoldedSearch.isBoundary(ns, at: r.location - 1), FoldedSearch.isBoundary(ns, at: r.location + r.length) {
-                ranges.append(r)
+    /// Word-bounded occurrences of what the model returned. Tried in order, first hit wins: exact; lower-cased;
+    /// folded (case, accents, width, any run of whitespace incl. line breaks, curly apostrophes); the same without
+    /// a leading title ("Mr. Rajesh Kumar" → "Rajesh Kumar").
+    static func occurrences(of needle: String, in hay: String) -> [TextSpan] {
+        let original = hay as NSString
+        func scan(_ h: NSString, _ n: String) -> [TextSpan] {
+            let length = (n as NSString).length
+            guard length > 0 else { return [] }
+            var out: [TextSpan] = []
+            var from = 0
+            while from < h.length {
+                let r = h.range(of: n, options: [.literal], range: NSRange(location: from, length: h.length - from))
+                guard r.location != NSNotFound else { break }
+                if FoldedSearch.isBoundary(original, at: r.location - 1), FoldedSearch.isBoundary(original, at: r.location + length) {
+                    out.append(TextSpan(start: r.location, end: r.location + length))
+                }
+                from = r.location + length
             }
-            start = r.location + max(1, r.length)
+            return out
         }
-        return ranges
+        let exact = scan(original, needle)
+        if !exact.isEmpty { return exact }
+        let lower = hay.lowercased() as NSString
+        let ci = lower.length == original.length ? scan(lower, needle.lowercased()) : []
+        if !ci.isEmpty { return ci }
+        var straight = needle
+        for q in ["\u{2018}", "\u{2019}", "\u{02BC}", "\u{2032}"] { straight = straight.replacingOccurrences(of: q, with: "'", options: [.literal]) }
+        for q in ["\u{201C}", "\u{201D}"] { straight = straight.replacingOccurrences(of: q, with: "\"", options: [.literal]) }
+        let folded = FoldedSearch.ranges(of: straight, in: hay)
+        if !folded.isEmpty { return folded }
+        let bare = withoutTitle(straight)
+        guard bare.utf16.count != straight.utf16.count, JSText.trim(bare).utf16.count >= 2 else { return [] }
+        return FoldedSearch.ranges(of: bare, in: hay)
     }
 }
 

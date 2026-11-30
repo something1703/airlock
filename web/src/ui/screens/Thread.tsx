@@ -114,6 +114,7 @@ function AssistantBubble({ turn, waitingForYou, onContinue }: { turn: AssistantT
           {o.fidelity.unknownIds.length > 0 && <span>· The answer mentioned a placeholder Airlock doesn’t know.</span>}
         </div>
       )}
+      {o?.receipt && turn.pasted === undefined && <div className="small advice-note">Airlock helps you understand and prepare. This isn't legal, medical or financial advice.</div>}
       {o?.truncated && (
         <div className="cut-short" role="status">
           <span>This answer was cut short.</span>

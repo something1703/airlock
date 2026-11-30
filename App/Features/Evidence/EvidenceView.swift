@@ -4,9 +4,12 @@ import SwiftUI
 
 /// "How Airlock is tested" (docs/06-UI-UX.md §5.12; web `EvidenceScreen`): what AirlockBench measured
 /// on synthetic documents. Headline tiles with 95% intervals, the leak rate as each layer is added,
-/// what the engine still misses, and how it was measured. A mock run is always labelled as one.
+/// what the engine still misses, and how it was measured. A mock run is always labelled as one, and
+/// its made-up numbers are never the first thing on the screen (FX-11): they sit behind "See a sample report".
 struct EvidenceView: View {
     let evidence: Evidence?
+    /// Previews and screenshots can start with the sample report open.
+    var sampleOpen = false
 
     var body: some View {
         ScreenScroll {
@@ -16,7 +19,9 @@ struct EvidenceView: View {
                     localized:
                         "AirlockBench runs the same privacy engine on synthetic documents — fictional people, places and numbers — and measures what still gets through."
                 ))
-            if let e = evidence {
+            if let e = evidence, e.mock {
+                PendingResults(e: e, open: sampleOpen)
+            } else if let e = evidence {
                 EvidenceContent(e: e)
             } else {
                 Banner(tone: .info, title: String(localized: "No benchmark results are bundled with this build yet."))
@@ -26,6 +31,66 @@ struct EvidenceView: View {
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif
+    }
+}
+
+/// Only a mock run exists: say so first, and keep the whole sample report (with its MOCK RUN banner) collapsed.
+private struct PendingResults: View {
+    let e: Evidence
+    @State var open: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Results will appear here after the final evaluation run")
+                .font(.headline).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            Text(
+                "The benchmark is built, but so far it has only run with scripted stand-in models, so there are no real numbers yet. It measures how often a direct identifier leaves the device, how many names are caught, whether answers stay as useful as sending the raw text, and how many quick tasks never leave the device."
+            )
+            .font(.footnote).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true)
+        }
+        .card()
+        .enter()
+        VStack(alignment: .leading, spacing: 14) {
+            Button {
+                withAnimation(Motion.animation(Motion.easeOut(Motion.med), reduce: reduceMotion)) { open.toggle() }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(
+                        "\(Text("See a sample report").font(.body.weight(.semibold)).foregroundStyle(Palette.text)) \(Text("· made-up numbers, to show the layout").font(.footnote).foregroundStyle(Palette.text2))"
+                    )
+                    .multilineTextAlignment(.leading)
+                    Spacer(minLength: 8)
+                    Icon(.chevron, size: 14).foregroundStyle(Palette.text2).rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("See a sample report. Made-up numbers, to show the layout."))
+            .accessibilityValue(Text(open ? "Expanded" : "Collapsed"))
+            if open { EvidenceContent(e: e) }
+        }
+        .card()
+        .enter(1)
+        MethodLink(e: e)
+    }
+}
+
+/// "Method and code: github.com/…/eval".
+private struct MethodLink: View {
+    let e: Evidence
+
+    var body: some View {
+        if let url = URL(string: e.method), url.scheme == "https" {
+            HStack(spacing: 4) {
+                Text("Method and code:").font(.footnote).foregroundStyle(Palette.text2)
+                Link(destination: url) {
+                    Text(verbatim: "github.com/something1703/airlock/eval").font(.footnote.weight(.semibold)).foregroundStyle(Palette.cloud)
+                }
+                .accessibilityLabel(Text("Method and code on GitHub"))
+            }
+        }
     }
 }
 
@@ -97,15 +162,8 @@ private struct EvidenceContent: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Measured on \(e.n) synthetic documents in \(languages) on \(date) (\(e.dataset), \(e.split) split).")
                 .font(.footnote).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true)
-            if let url = URL(string: e.method), url.scheme == "https" {
-                HStack(spacing: 4) {
-                    Text("Method and code:").font(.footnote).foregroundStyle(Palette.text2)
-                    Link(destination: url) {
-                        Text(verbatim: "github.com/something1703/airlock/eval").font(.footnote.weight(.semibold)).foregroundStyle(Palette.cloud)
-                    }
-                    .accessibilityLabel(Text("Method and code on GitHub"))
-                }
-            }
+            // In a mock run the link sits under the sample row, where it shows while the sample is collapsed.
+            if !e.mock { MethodLink(e: e) }
         }
     }
 
@@ -393,4 +451,12 @@ extension Evidence {
 
 #Preview("Evidence · none bundled") {
     NavigationStack { EvidenceView(evidence: nil) }
+}
+
+#Preview("Evidence · sample report open") {
+    NavigationStack { EvidenceView(evidence: PreviewEvidence.mock, sampleOpen: true) }
+}
+
+#Preview("Evidence · mock run · dark") {
+    NavigationStack { EvidenceView(evidence: PreviewEvidence.mock) }.preferredColorScheme(.dark)
 }

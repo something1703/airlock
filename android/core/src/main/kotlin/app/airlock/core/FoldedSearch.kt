@@ -44,7 +44,9 @@ object FoldedSearch {
         while (i < nfkd.length) {
             val cp = nfkd.codePointAt(i)
             val n = Character.charCount(cp)
-            if (!Js.isM(cp)) sb.append(nfkd, i, minOf(nfkd.length, i + n))
+            // Accents (script "Inherited": combining diacritics, Arabic harakat) are dropped. Marks that belong to a script —
+            // the vowel signs, viramas and nuktas of Devanagari, Bengali, Tamil and other Indic scripts — are letters and stay (FX-04).
+            if (!(Js.isM(cp) && Js.isInherited(cp))) sb.append(nfkd, i, minOf(nfkd.length, i + n))
             i += n
         }
         val stripped = sb.toString()
@@ -93,7 +95,10 @@ object FoldedSearch {
      */
     fun ranges(needle: String, haystack: String, caseSensitive: Boolean = false): List<TextSpan> = ranges(needle, Haystack(haystack), caseSensitive)
 
-    /** A haystack whose folded forms are computed once, for searching many needles (the gate checks hundreds of terms). */
+    /**
+     * A haystack whose folded forms are computed once, for searching many needles (the gate checks hundreds of terms).
+     * This is `Prefolded` in foldedSearch.ts.
+     */
     class Haystack(val text: String) {
         private var lower: Folded? = null
         private var keep: Folded? = null
@@ -106,8 +111,10 @@ object FoldedSearch {
         val haystack = hay.text
         val tokens = Js.splitWhitespace(Js.trim(needle)).filter { it.isNotEmpty() }.map { fold(it, caseSensitive) }.filter { it.isNotEmpty() }
         if (tokens.isEmpty()) return emptyList()
-        val re = Pattern.compile(tokens.joinToString(Js.WS + "+") { Pattern.quote(it) })
         val f = hay.folded(caseSensitive)
+        // Cheap reject before building a regex: the first token must occur at all.
+        if (!f.text.contains(tokens[0])) return emptyList()
+        val re = Pattern.compile(tokens.joinToString(Js.WS + "+") { Pattern.quote(it) })
         val results = ArrayList<TextSpan>()
         val m = re.matcher(f.text)
         var searchStart = 0
@@ -123,7 +130,8 @@ object FoldedSearch {
                 results.add(TextSpan(start, end))
                 searchStart = fe
             } else {
-                searchStart = fs + 1
+                // Step a whole code point, as the TypeScript does (there, stopping inside a surrogate pair looped forever).
+                searchStart = fs + if (f.text[fs].code in 0xd800..0xdbff) 2 else 1
             }
         }
         return results

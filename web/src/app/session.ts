@@ -26,7 +26,7 @@ import type { ToolName } from "../engine/engines";
 import { CalendarTool, DateContextTool, EntityRoleTool, parseIcs, type CalendarData, type ConsentBroker, type ConsentDecision, type ConsentRequest, type PrivateTool, type ToolActivity } from "../engine/tools";
 import type { ToolSetup } from "../engine/answer";
 import { sampleCalendarIcs } from "./sampleCalendar";
-import { runProof, shareWarning, type ProofResult, type ProofStage } from "../engine/proof";
+import { continueProof, runProof, shareWarning, type ProofResult, type ProofStage } from "../engine/proof";
 
 export type Screen = "onboarding" | "ask" | "review" | "thread" | "proof" | "ledger" | "vault" | "settings" | "evidence";
 
@@ -494,7 +494,14 @@ export class AirlockSession {
     const r = this.state.review;
     if (r) this.reseal(r.overrides, [...r.accepted.filter((x) => x.id !== risk.id), risk]);
   }
-  dismissRisk(risk: Risk): void {
+/** Undo a red-team rewrite Airlock applied by default (FX-07): the original wording goes back and the card is not shown again. */
+  undoRisk(risk: Risk): void {
+    const r = this.state.review;
+    if (!r) return;
+    this.setReview({ dismissed: new Set([...r.dismissed, risk.id]) });
+    this.reseal(r.overrides, r.accepted.filter((x) => x.id !== risk.id));
+  }
+    dismissRisk(risk: Risk): void {
     const r = this.state.review;
     if (r) this.setReview({ dismissed: new Set([...r.dismissed, risk.id]) });
   }
@@ -583,6 +590,8 @@ export class AirlockSession {
     t.turns.forEach((turn, i) => {
       const answer = t.turns[i + 1];
       if (turn.kind !== "user" || !turn.sealed || answer?.kind !== "assistant" || !answer.outcome?.receipt) return;
+      // A reply in which Gemini wrote a real detail it guessed is not backed up (PR-14): only placeholder text syncs.
+      if (answer.outcome.fidelity.guessedEntities.length > 0) return;
       const o = answer.outcome;
       const r = o.receipt!;
       const at = Date.parse(r.createdAt) || Date.now();
@@ -777,16 +786,13 @@ export class AirlockSession {
     const text = raw.trim();
     if (!text) return;
     const run = ++this.proofRun;
-    const s = this.services;
+    this.proofThread = `proof-${crypto.randomUUID()}`;
     this.set({ screen: "proof", proof: { raw: text, stage: "scanning", startedAt: performance.now(), result: null, error: null } });
     const setProof = (patch: Partial<ProofState>): void => {
       if (run === this.proofRun && this.state.proof) this.set({ proof: { ...this.state.proof, ...patch } });
     };
     try {
-      const result = await runProof(text, {
-        phone: s.engines.phone, claimCheck: s.engines.claimCheck ?? null, patterns: s.patterns, vault: this.state.vault, prompts: s.prompts, config: s.config,
-        online: s.online(), ledger: this.ledger, threadId: `proof-${crypto.randomUUID()}`,
-      }, (stage) => setProof({ stage }));
+      const result = await runProof(text, this.proofDeps(), (stage) => setProof({ stage }));
       setProof({ result, stage: "done" });
     } catch {
       setProof({ stage: "done", error: "Airlock couldn't check this message. Nothing private was sent." });
@@ -794,6 +800,36 @@ export class AirlockSession {
   }
 
   /** Back to the empty Proof screen (the previous check is discarded, not stored). */
+  private proofThread = "proof";
+  private proofDeps() {
+    const s = this.services;
+    return {
+      phone: s.engines.phone, claimCheck: s.engines.claimCheck ?? null, patterns: s.patterns, vault: this.state.vault, prompts: s.prompts, config: s.config,
+      online: s.online(), ledger: this.ledger, threadId: this.proofThread,
+    };
+  }
+
+  /**
+   * FX-06: the user has seen the sealed claims. `send: true` checks the chosen ones with Gemini and Google Search;
+   * `send: false` keeps everything on this device. Nothing reaches the cloud before this is called.
+   */
+  async confirmProof(send: boolean, keep?: ReadonlySet<string>): Promise<void> {
+    const p = this.state.proof;
+    if (!p?.result || p.result.mode !== "awaitingConfirm") return;
+    const run = this.proofRun;
+    const setProof = (patch: Partial<ProofState>): void => {
+      if (run === this.proofRun && this.state.proof) this.set({ proof: { ...this.state.proof, ...patch } });
+    };
+    const prior = p.result;
+    if (send) setProof({ stage: "checking", result: null });
+    try {
+      const result = await continueProof(prior, this.proofDeps(), { send, keep }, () => {});
+      setProof({ result, stage: "done" });
+    } catch {
+      setProof({ result: prior, stage: "done", error: "Airlock couldn't check this message. Nothing private was sent." });
+    }
+  }
+
   resetProof(): void {
     this.proofRun++;
     this.set({ proof: null });
@@ -846,12 +882,13 @@ export function cleanTitle(out: string): string | null {
 
 /** First few words of the sealed text, placeholders removed (title.v1 on device is a later refinement). */
 export function titleFrom(sealed: string): string {
-  const nouns: Record<string, string> = { PERSON: "someone", ORG: "an organisation", LOC: "a place", CONTACT: "a contact", ID: "an ID", DATE: "a date", HEALTH: "a health detail", SECRET: "a code" };
-  const words = sealed.replace(/\[\[PERSON_ME\]\]/g, "me").replace(/\[\[([A-Z]+)_\d+\]\]/g, (_, p: string) => nouns[p] ?? "something").replace(/[^\p{L}\p{N}' ]+/gu, " ").split(/\s+/).filter(Boolean);
-  const head = words.slice(0, 7);
-  while (head.length > 1 && /^(a|an|the|at|to|of|and|or|in|on|for|with|my|your)$/i.test(head.at(-1)!)) head.pop();
+  // Placeholders are dropped, not spelled out ("Hi someone the heater at a place" read badly), and so is a greeting.
+  const words = sealed.replace(/(?:\b(?:at|in|on|to|from|with|for|of|near|by)\s+)?\[\[[A-Z]+_(?:\d+|ME)\]\]/gi, " ").replace(/[^\p{L}\p{N}' ]+/gu, " ").split(/\s+/).filter(Boolean);
+  while (words.length > 1 && /^(hi|hello|hey|dear|team|all|everyone|regards|thanks)$/i.test(words[0]!)) words.shift();
+  const head = words.slice(0, 6);
+  while (head.length > 1 && /^(a|an|the|at|to|of|and|or|in|on|for|with|my|your|since|has|is|was|been)$/i.test(head.at(-1)!)) head.pop();
   const t = head.join(" ");
-  return t ? t[0]!.toUpperCase() + t.slice(1) : "Sealed request";
+  return t.length >= 3 ? t[0]!.toUpperCase() + t.slice(1) : "New conversation";
 }
 
 /** The follow-up sent when an answer was cut off. Contains nothing private; still gate-checked. */

@@ -46,6 +46,15 @@ object PatternPacks {
 
     /** The bundled packs, in order: core, national. */
     val BUNDLED: List<PatternPack> by lazy { listOf(load("core"), load("national")) }
+
+    @Serializable
+    private class RolesPack(val words: List<String>)
+
+    /** `airlock/packs/roles.json`: the only words a legend line's role may use (FX-07). */
+    val ROLE_WORDS: Set<String> by lazy {
+        val stream = requireNotNull(PatternPacks::class.java.getResourceAsStream("/airlock/packs/roles.json")) { "roles pack missing" }
+        json.decodeFromString(RolesPack.serializer(), stream.use { it.readBytes().toString(Charsets.UTF_8) }).words.toSet()
+    }
 }
 
 /**
@@ -85,7 +94,10 @@ class PatternDetector(packs: List<PatternPack> = PatternPacks.BUNDLED, disabled:
         rules = out
     }
 
-    fun detect(text: String): List<Candidate> {
+    fun detect(original: String): List<Candidate> {
+        // Digits of any script are read as ASCII digits ("९८७६५४३२१०" is a phone number). Same length, so spans are
+        // unchanged; the candidate's text is the user's own (FX-04).
+        val text = asciiDigits(original)
         val hits = ArrayList<Candidate>()
         for (c in rules) {
             val rule = c.rule
@@ -115,13 +127,38 @@ class PatternDetector(packs: List<PatternPack> = PatternPacks.BUNDLED, disabled:
                         if (c.contextConfidence != null) confidence = c.contextConfidence
                     }
                 }
-                hits.add(Candidate(TextSpan(start, end), value, c.category, subtype, DetectorId.PATTERN, confidence))
+                hits.add(Candidate(TextSpan(start, end), original.substring(start, end), c.category, subtype, DetectorId.PATTERN, confidence))
             }
         }
         return resolveOverlaps(hits)
     }
 
     companion object {
+        /**
+         * Every BMP decimal digit (`\p{Nd}`) → its ASCII digit (one UTF-16 unit each, so offsets hold). Unicode decimal digits
+         * come in runs of ten starting at a zero; a digit's value is found by walking back, exactly as patterns.ts does.
+         */
+        fun asciiDigits(s: String): String {
+            if (s.all { it.code <= 0x7f }) return s
+            val sb = StringBuilder(s.length)
+            var i = 0
+            while (i < s.length) {
+                val c = s[i]
+                if (Character.isHighSurrogate(c) && i + 1 < s.length && Character.isLowSurrogate(s[i + 1])) {
+                    sb.append(c).append(s[i + 1])
+                    i += 2
+                    continue
+                }
+                if (c > '9' && Js.isNd(c.code)) {
+                    var v = 0
+                    while (v < 9 && Js.isNd(c.code - v - 1)) v++
+                    sb.append('0' + v)
+                } else sb.append(c)
+                i++
+            }
+            return sb.toString()
+        }
+
         /** Longest span first, then category priority, then confidence, then position; keep non-overlapping. */
         fun resolveOverlaps(hits: List<Candidate>): List<Candidate> {
             val ordered = hits.sortedWith { a, b ->

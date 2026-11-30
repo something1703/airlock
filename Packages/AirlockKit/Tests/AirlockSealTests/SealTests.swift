@@ -97,6 +97,7 @@ struct PolicyFixture: Decodable {
 
     @Test func modesPerDial() {
         #expect(PolicyEngine(dial: .open).redTeamMode == .off)
+        #expect(PolicyEngine(dial: .balanced).redTeamMode == .autoApply && PolicyEngine(dial: .strict).redTeamMode == .autoApply)
         #expect(PolicyEngine(dial: .balanced).reviewMode == .ifLowConfidenceOrRisk)
         #expect(PolicyEngine(dial: .strict).reviewMode == .always && PolicyEngine(dial: .strict).bucketsMoney)
     }
@@ -272,7 +273,7 @@ struct GateFixture: Decodable {
             } else {
                 let draft = SealDraft(
                     text: c.text, legend: legend, replacements: [], entities: map, secretWarnings: [], revealedVaultIDs: Set(c.revealed),
-                    keptValues: Set(c.kept.map(FoldedSearch.fold)))
+                    keptValues: Set(c.kept.map { FoldedSearch.fold($0) }))
                 result = Result { () throws(GateBlocked) in try gate.seal(draft) }
             }
             switch result {

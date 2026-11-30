@@ -8,7 +8,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const from = join(root, "Packages/AirlockKit/Sources/AirlockDetect/PatternPacks");
 const to = join(root, "web/src/engine/packs");
 mkdirSync(to, { recursive: true });
-for (const f of ["core.json", "national.json"]) copyFileSync(join(from, f), join(to, f));
+for (const f of ["core.json", "national.json", "roles.json"]) copyFileSync(join(from, f), join(to, f));
 
 // Prompts: the Swift package resources are the source of truth (docs/04-PROMPTS.md).
 const promptsFrom = join(root, "Packages/AirlockKit/Sources/AirlockPrompts/Prompts");

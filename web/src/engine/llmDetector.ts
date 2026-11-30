@@ -1,6 +1,7 @@
 import { chunks, halve, type Chunk } from "./chunker";
 import { ANALYSIS_OPTIONS, EngineError, type PhoneAvailability, type PhoneOnlyEngine } from "./engines";
-import { isBoundary } from "./foldedSearch";
+import { isBoundary, ranges as foldedRanges } from "./foldedSearch";
+import { findMoney } from "./money";
 import type { PromptLibrary } from "./prompts";
 import type { Candidate, Confidence, PrivacyCategory } from "./types";
 
@@ -9,6 +10,8 @@ export interface LLMDetectionReport {
   failedChunks: number[];
   refusedChunks: number[];
   hallucinatedDropped: number;
+  /** Names, organisations or places the model reported that could not be found in the text, or whose type label was unusable (FX-05). */
+  unclear: number;
   repairsUsed: number;
   unavailable: PhoneAvailability | null;
   chunkCount: number;
@@ -130,10 +133,42 @@ const CATEGORY: Record<string, PrivacyCategory> = {
   HEALTH: "health", MEDICAL: "health", SECRET: "secret", PASSWORD: "secret",
 };
 
-/** Word-bounded occurrences: exact case first, then case-insensitive. */
-function occurrences(needle: string, hay: string): { start: number; end: number }[] {
-  const scan = (h: string, n: string): { start: number; end: number }[] => {
-    const out: { start: number; end: number }[] = [];
+/** Exact label, else by containment ("FULL_NAME", "PERSON NAME" → person). Null if nothing fits. */
+export function categoryOf(type: string): PrivacyCategory | null {
+  const exact = CATEGORY[type];
+  if (exact) return exact;
+  const t = type.replace(/[^A-Z]+/g, " ").trim();
+  if (!t) return null;
+  const has = (...w: string[]): boolean => w.some((x) => t.split(" ").includes(x));
+  if (has("DOB", "BIRTH", "BIRTHDAY", "BIRTHDATE")) return "date";
+  if (has("PERSON", "NAME", "PEOPLE", "INDIVIDUAL")) return "person";
+  if (has("ORG", "ORGANIZATION", "ORGANISATION", "COMPANY", "EMPLOYER", "INSTITUTION")) return "org";
+  // Contact before location: "EMAIL ADDRESS" is a contact, not a place.
+  if (has("EMAIL", "PHONE", "CONTACT", "URL", "HANDLE")) return "contact";
+  if (has("LOCATION", "LOC", "PLACE", "ADDRESS", "CITY", "STREET")) return "location";
+  if (has("PASSWORD", "SECRET", "PIN", "OTP")) return "secret";
+  if (has("ID", "NUMBER", "ACCOUNT")) return "id";
+  if (has("DATE")) return "date";
+  if (has("HEALTH", "MEDICAL", "DIAGNOSIS", "CONDITION")) return "health";
+  return null;
+}
+
+const TITLE = /^(?:mr|mrs|ms|miss|mx|dr|prof|sir|madam|shri|smt|sri)\.?\s+/iu;
+const DURATION = /^(?:(?:about|around|within|over|under|nearly|almost)\s+)?(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|few|several|couple of)\s*(?:-\s*)?(?:second|minute|hour|day|night|week|fortnight|month|quarter|year|decade)s?$/iu;
+
+/** "14 days", "two weeks": a length of time, not a date — it identifies nobody. */
+export const isDuration = (s: string): boolean => DURATION.test(s.trim());
+
+type Range = { start: number; end: number };
+
+/**
+ * Word-bounded occurrences of what the model returned. Tried in order, first hit wins: exact; lower-cased;
+ * folded (case, diacritics, width, any run of whitespace incl. line breaks; curly apostrophes); the same without
+ * a leading title ("Mr. Rajesh Kumar" → "Rajesh Kumar").
+ */
+function occurrences(needle: string, hay: string): Range[] {
+  const scan = (h: string, n: string): Range[] => {
+    const out: Range[] = [];
     let from = 0;
     while (from < h.length) {
       const i = h.indexOf(n, from);
@@ -146,8 +181,17 @@ function occurrences(needle: string, hay: string): { start: number; end: number 
   const exact = scan(hay, needle);
   if (exact.length) return exact;
   const lower = hay.toLowerCase();
-  return lower.length === hay.length ? scan(lower, needle.toLowerCase()) : [];
+  const ci = lower.length === hay.length ? scan(lower, needle.toLowerCase()) : [];
+  if (ci.length) return ci;
+  const straight = needle.replace(/[\u2018\u2019\u02BC\u2032]/g, "'").replace(/[\u201C\u201D]/g, '"');
+  const folded = foldedRanges(straight, hay);
+  if (folded.length) return folded;
+  const bare = straight.replace(TITLE, "");
+  return bare !== straight && bare.trim().length >= 2 ? foldedRanges(bare, hay) : [];
 }
+
+/** A single capitalised word or two to four of them: shaped like a person's name. */
+const NAME_SHAPED = /^(?:\p{Lu}[\p{L}\p{M}'’.-]*)(?:\s+\p{Lu}[\p{L}\p{M}'’.-]*){0,3}$/u;
 
 type Outcome = { kind: "found"; candidates: Candidate[] } | { kind: "stop" };
 
@@ -173,7 +217,7 @@ export class LLMDetector {
   }
 
   async detect(text: string, progress: (section: number, of: number) => void = () => {}): Promise<LLMDetectionReport> {
-    const report: LLMDetectionReport = { candidates: [], failedChunks: [], refusedChunks: [], hallucinatedDropped: 0, repairsUsed: 0, unavailable: null, chunkCount: 0, generals: new Map() };
+    const report: LLMDetectionReport = { candidates: [], failedChunks: [], refusedChunks: [], hallucinatedDropped: 0, unclear: 0, repairsUsed: 0, unavailable: null, chunkCount: 0, generals: new Map() };
     const availability = await this.engine.availability();
     if (availability !== "available") {
       report.unavailable = availability;
@@ -250,18 +294,28 @@ export class LLMDetector {
     const out: Candidate[] = [];
     for (const item of items) {
       if (/^\[[^\]]*\]$/u.test(item.text.trim())) continue; // a mask token ("[email]") the model echoed back: not a detail
-      const category = CATEGORY[item.type];
-      if (!category) continue;
+      let category = categoryOf(item.type);
+      if (!category) {
+        // An unusable label on something name-shaped must not vanish silently (FX-05).
+        if (NAME_SHAPED.test(item.text.trim())) report.unclear++;
+        continue;
+      }
+      // A "health" label on a person-shaped name ("Dr Mehta") is a person; Balanced would otherwise keep it.
+      if (category === "health" && TITLE.test(item.text.trim())) category = "person";
+      // A length of time is not a date; an amount of money is not an ID. Both identify nobody.
+      if (category === "date" && isDuration(item.text)) continue;
+      if (category === "id" && findMoney(item.text.trim()).some((m) => m.span.start === 0 && m.span.end === item.text.trim().length)) continue;
       const ranges = occurrences(item.text, chunk.text);
       if (ranges.length === 0) {
         report.hallucinatedDropped++;
+        if (category === "person" || category === "org" || category === "location") report.unclear++;
         continue;
       }
       if (item.general && (category === "org" || category === "location" || category === "health")) {
         const k = generalKey(category, item.text);
         if (!report.generals.has(k)) report.generals.set(k, item.general);
       }
-      const subtype = category === "location" ? (/\p{N}/u.test(item.text) ? "address" : "place") : category === "date" ? "dob" : null;
+      const subtype = category === "location" ? (/\p{N}/u.test(item.text) ? "address" : "place") : category === "date" ? (/DOB|BIRTH/.test(item.type) ? "dob" : "date") : null;
       for (const r of ranges) {
         out.push({
           span: { start: chunk.span.start + r.start, end: chunk.span.start + r.end }, text: chunk.text.slice(r.start, r.end), category, subtype,

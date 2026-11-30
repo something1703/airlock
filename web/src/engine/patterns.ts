@@ -82,7 +82,10 @@ export class PatternDetector {
     }
   }
 
-  detect(text: string): Candidate[] {
+  detect(original: string): Candidate[] {
+    // Digits of any script are read as ASCII digits ("९८७६५४३२१०" is a phone number). Same length, so spans are
+    // unchanged; the candidate's text is the user's own (FX-04).
+    const text = asciiDigits(original);
     const hits: Candidate[] = [];
     for (const { rule, regex, validator } of this.rules) {
       regex.lastIndex = 0;
@@ -109,11 +112,25 @@ export class PatternDetector {
             if (rule.context.confidence) confidence = rule.context.confidence;
           }
         }
-        hits.push({ span: { start, end }, text: value, category: rule.category, subtype, detector: "pattern", confidence });
+        hits.push({ span: { start, end }, text: original.slice(start, end), category: rule.category, subtype, detector: "pattern", confidence });
       }
     }
     return resolveOverlaps(hits);
   }
+}
+
+const NATIVE_DIGIT = /[^\x00-\x7f]/u;
+/** Every BMP decimal digit → its ASCII digit (one UTF-16 unit each, so offsets hold). */
+export function asciiDigits(s: string): string {
+  if (!NATIVE_DIGIT.test(s)) return s;
+  return s.replace(/\p{Nd}/gu, (d) => {
+    if (d.length !== 1 || d <= "9") return d;
+    const cp = d.charCodeAt(0);
+    // Unicode decimal digits come in runs of ten starting at a zero; find this one's value by walking back.
+    let v = 0;
+    while (v < 9 && /\p{Nd}/u.test(String.fromCharCode(cp - v - 1))) v++;
+    return String(v);
+  });
 }
 
 /** Longest span first, then category priority, then confidence, then position; keep non-overlapping. */

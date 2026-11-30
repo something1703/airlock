@@ -233,6 +233,7 @@ private fun VaultStep(session: AirlockSession, onDone: () -> Unit) {
         }
         AirButton(stringResource(R.string.onb2_add), { others.add("" to "") }, kind = ButtonKind.GHOST, icon = AirlockIcons.Plus, compact = true)
         Small(stringResource(R.string.onb2_alias_note))
+        Small(stringResource(R.string.onb2_alias_help))
     }
     Wrap {
         AirButton(stringResource(R.string.continue_), {

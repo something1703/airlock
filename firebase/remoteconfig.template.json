@@ -19,7 +19,7 @@
         "value": "false"
       },
       "valueType": "BOOLEAN",
-      "description": "true on airlock-hybrid-demo when the Model Armor floor setting is live"
+      "description": "true once the Model Armor floor setting is live on the project"
     },
     "armor_force_unary": {
       "defaultValue": {

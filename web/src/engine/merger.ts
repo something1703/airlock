@@ -102,9 +102,20 @@ function resolveOverlaps(input: Candidate[], text: string): Accepted[] {
       }
     }
     const same = overlapping.find((i) => kept[i]!.category === c.category);
-    if (same !== undefined) kept[same]!.extraForms.add(c.text);
+    if (same !== undefined) {
+      const k = kept[same]!;
+      k.extraForms.add(c.text);
+      // The stricter finding wins on the same span (FX-05): a pattern's plain "date" must not undo a model's "dob".
+      if (spanEquals(k.span, c.span) && stricter(c.subtype ?? null, k.subtype)) k.subtype = c.subtype ?? null;
+    }
   }
   return kept.sort((a, b) => compareSpans(a.span, b.span));
+}
+
+/** `dob` over `date`, an address-like subtype over `place`. */
+function stricter(candidate: string | null, kept: string | null): boolean {
+  if (candidate === "dob" && kept !== "dob") return true;
+  return candidate === "address" && (kept === "place" || kept === null);
 }
 
 function stripPossessive(s: string): string {
@@ -208,6 +219,22 @@ function cluster(accepted: Accepted[], vault: readonly VaultEntry[]): Cluster[] 
   return clusters;
 }
 
+/**
+ * A follow-up that mentions only part of a name the thread already knows ("what do i tell rajesh now?") is that
+ * entity — when exactly one known entity of the category carries every word of the mention (FX-03).
+ */
+function partOfExisting(c: Cluster, map: EntityMap): ReturnType<EntityMap["get"]> {
+  if (!NAME_CATEGORIES.has(c.category) && c.category !== "location") return undefined;
+  if (c.vaultEntryId || c.tokens.size === 0) return undefined;
+  const hits = map.sorted().filter((e) => {
+    if (e.category !== c.category) return false;
+    const words = new Set<string>();
+    for (const f of e.surfaceForms) for (const t of tokensOf(key(f, e.category))) words.add(t);
+    return isSubset(c.tokens, words);
+  });
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 function assignIds(clusters: Cluster[], existing: EntityMap, vault: readonly VaultEntry[]): MergeResult {
   const map = existing.clone();
   const mentions: Mention[] = [];
@@ -250,7 +277,7 @@ function assignIds(clusters: Cluster[], existing: EntityMap, vault: readonly Vau
       (e) =>
         e.category === c.category &&
         ((e.vaultEntryId != null && e.vaultEntryId === c.vaultEntryId) || [...e.surfaceForms].some((f) => foldedForms.has(key(f, c.category)))),
-    );
+    ) ?? partOfExisting(c, map);
     let id: PlaceholderId;
     if (reuse) {
       id = reuse.id;

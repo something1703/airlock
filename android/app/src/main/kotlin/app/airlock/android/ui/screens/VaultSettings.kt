@@ -79,6 +79,8 @@ fun VaultScreen(session: AirlockSession, s: State) {
             Field(name, { name = it }, stringResource(R.string.vault_name_hint), stringResource(R.string.vault_name_a11y), Modifier.fillMaxWidth())
             Field(role, { role = it }, stringResource(R.string.vault_role_hint), stringResource(R.string.vault_role_a11y), Modifier.fillMaxWidth())
             Field(aliases, { aliases = it }, stringResource(R.string.vault_alias_hint), stringResource(R.string.vault_alias_a11y), Modifier.fillMaxWidth(), singleLine = false)
+            // Nicknames and spellings in another script can't be worked out from the name (docs/13-FIX-PLAN.md).
+            Small(stringResource(R.string.vault_alias_help))
             AirButton(
                 stringResource(R.string.vault_add),
                 {

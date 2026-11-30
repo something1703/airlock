@@ -22,7 +22,8 @@ public struct NormalisedText: Sendable, Hashable {
 /// Stage 1 — ingest and normalise (`docs/03-PRIVACY-ENGINE.md` §3).
 ///
 /// Guarantees, applied in this order per character:
-/// 1. zero-width and invisible format characters are removed (a classic filter dodge);
+/// 1. zero-width and invisible format characters, and every `Default_Ignorable_Code_Point`
+///    (fillers, tag characters, variation selectors), are removed (a classic filter dodge);
 /// 2. smart quotes become ASCII quotes;
 /// 3. NFKC compatibility normalisation (full-width digits, ligatures, etc.);
 /// 4. runs of horizontal whitespace collapse to one space; CRLF/CR become `\n`.
@@ -69,7 +70,7 @@ public enum Normaliser {
 
             var cleaned = ""
             for scalar in character.unicodeScalars {
-                if invisibleScalars.contains(scalar.value) { continue }
+                if invisibleScalars.contains(scalar.value) || scalar.properties.isDefaultIgnorableCodePoint { continue }
                 if let q = quoteMap[scalar.value] { cleaned += q } else { cleaned.unicodeScalars.append(scalar) }
             }
             guard !cleaned.isEmpty else { continue }

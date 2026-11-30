@@ -29,7 +29,8 @@ function canonicalId(cat: string, idx: string): PlaceholderId | null {
  * `[[Person_1]]`, `[[PERSON 1]]`, `【PERSON_1】` — only when the id is in `knownIds`.
  */
 export class PlaceholderParser {
-  constructor(readonly knownIds: ReadonlySet<PlaceholderId>) {}
+  /** `bare: false` ignores unbracketed `PERSON_1` — restore never expands those (FX-07); the gate still flags them. */
+  constructor(readonly knownIds: ReadonlySet<PlaceholderId>, private readonly bare = true) {}
 
   tokens(text: string): PlaceholderToken[] {
     const found: PlaceholderToken[] = [];
@@ -41,6 +42,7 @@ export class PlaceholderParser {
       if (!canonical && !this.knownIds.has(id)) continue;
       found.push({ span: { start: m.index!, end: m.index! + original.length }, original, id, isCanonical: canonical });
     }
+    if (!this.bare) return found.sort((a, b) => a.span.start - b.span.start);
     for (const m of text.matchAll(BARE)) {
       const span = { start: m.index!, end: m.index! + m[0].length };
       if (found.some((f) => f.span.start < span.end && span.start < f.span.end)) continue;
@@ -118,7 +120,7 @@ export class StreamingRestorer {
   finished = false;
 
   constructor(readonly context: RestoreContext) {
-    this.parser = new PlaceholderParser(new Set(context.entities.keys()));
+    this.parser = new PlaceholderParser(new Set(context.entities.keys()), false);
     this.forms = displayForms(context.entities);
   }
 

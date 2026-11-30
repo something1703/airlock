@@ -222,6 +222,8 @@ private fun AssistantBubble(turn: Turn.Assistant, labels: Labels) {
             else -> TypingDots(stringResource(R.string.typing_a11y))
         }
         if (o != null) ReceiptLine(o, turn.text)
+        // Every cloud answer ends with the quiet line (docs/06 §9: Airlock explains and helps prepare; it doesn't advise).
+        if (o?.receipt != null) Small(stringResource(R.string.advice_note))
     }
 }
 

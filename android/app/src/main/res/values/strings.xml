@@ -127,6 +127,7 @@
     <string name="onb2_role_a11y">Their role to you</string>
     <string name="onb2_add">Add someone</string>
     <string name="onb2_alias_note">First names are protected too: “Raj Patel” also covers “Raj”.</string>
+    <string name="onb2_alias_help">Add other ways you write a name, including in other scripts, in the Vault afterwards.</string>
     <string name="continue_">Continue</string>
     <string name="skip">Skip</string>
     <string name="back">Back</string>
@@ -186,12 +187,13 @@
     <string name="reason_phone_unavailable">The on-device model isn\'t available, so Airlock used strict rules. Please check everything.</string>
     <string name="reason_llm_failed">The on-device model couldn\'t read part of this. Rules were used there — please check it.</string>
     <string name="reason_refused">The on-device model declined to read part of this. Rules were used there — please check it.</string>
+    <string name="reason_model_unclear">The on-device model mentioned something we couldn\'t find in your text. Please read it through.</string>
     <string name="reason_low_confidence">Some details might be private (amber dot). Decide whether to protect them.</string>
     <string name="reason_ambiguous">Some words could be a name or an ordinary word. Please check.</string>
     <string name="reason_secrets">This contains a code or password. It has been removed — never share these.</string>
     <plurals name="reason_risks">
-        <item quantity="one">Someone could still guess one thing about you. See below.</item>
-        <item quantity="other">Someone could still guess %d things about you. See below.</item>
+        <item quantity="one">One thing in this message could still point to you. See the suggestions below.</item>
+        <item quantity="other">%d things in this message could still point to you. See the suggestions below.</item>
     </plurals>
     <string name="reason_redteam_unavailable">Airlock couldn\'t check what someone could still guess. Read the sealed text carefully.</string>
     <string name="blocked_title">Airlock stopped this before it left</string>
@@ -203,7 +205,7 @@
     <string name="gate_g5">an explanation that reveals too much</string>
     <string name="gate_g6">hidden or look-alike characters</string>
     <string name="gate_g7">a message that\'s too long</string>
-    <string name="summary_protected">protected</string>
+    <string name="summary_replaced">replaced</string>
     <string name="summary_general">made less specific</string>
     <string name="summary_kept">sent as written</string>
     <string name="sealing_found_none">Nothing found by the rules · the on-device model is still reading</string>
@@ -233,6 +235,14 @@
     <string name="risk_suggestion_prefix">"Suggestion: "</string>
     <string name="risk_use">Use suggestion</string>
     <string name="risk_keep">Keep as is</string>
+    <plurals name="applied_title">
+        <item quantity="one">Airlock made one change to hide more</item>
+        <item quantity="other">Airlock made %d changes to hide more</item>
+    </plurals>
+    <string name="applied_body">Each of these could have pointed to you. Undo any you\'d rather send as written.</string>
+    <string name="applied_changed_to">changed to</string>
+    <string name="undo">Undo</string>
+    <string name="undo_a11y">Undo this change and send the original wording</string>
     <string name="protect_title">Protect something Airlock missed</string>
     <string name="protect_body">Select a word in “You wrote”, or type it here. Every place it appears is replaced before sending, and the real words come back in the answer.</string>
     <string name="protect_hint">e.g. Mercy General Hospital</string>
@@ -247,7 +257,13 @@
     <string name="protect_done">Protected every “%1$s”.</string>
     <string name="protect_missing">“%1$s” isn\'t in your text.</string>
     <string name="protect_from_selection">Selected in “You wrote” — choose what it is below.</string>
-    <string name="details_title">Details</string>
+    <plurals name="details_found">
+        <item quantity="one">%d detail found</item>
+        <item quantity="other">%d details found</item>
+    </plurals>
+    <string name="details_show">Show and change</string>
+    <string name="disclosure_open">Expanded</string>
+    <string name="disclosure_closed">Collapsed</string>
     <string name="detail_replaced">replaced</string>
     <string name="detail_kept">sent as written</string>
     <string name="detail_removed">removed</string>
@@ -258,6 +274,7 @@
     <string name="detail_switch_a11y">Protect %1$s</string>
     <string name="seal_send">Seal &amp; send</string>
     <string name="seal_finishing">Finishing the check…</string>
+    <string name="ack_rules_only">I\'ve read this and it\'s safe to send. The on-device model wasn\'t available, so names may not be hidden.</string>
     <string name="cancel">Cancel</string>
     <string name="review_note">Gemini sees only the sealed version. Real names come back on your phone.</string>
     <string name="review_failed">Airlock couldn\'t read this on your phone. Nothing was sent.</string>
@@ -294,6 +311,7 @@
     <string name="followup_hint">Ask a follow-up — it gets sealed too</string>
     <string name="followup_a11y">Follow-up question</string>
     <string name="followup_send">Continue</string>
+    <string name="advice_note">Airlock helps you understand and prepare. This isn\'t legal, medical or financial advice.</string>
     <string name="thread_note">Real names show underlined: Gemini wrote placeholders and your phone filled them in.</string>
     <string name="err_offline">You\'re offline. Quick tasks still work on this phone; Gemini needs a connection.</string>
     <string name="err_busy">Gemini is busy right now. Try again in a moment, or answer on this phone instead (Settings).</string>
@@ -331,10 +349,16 @@
     <string name="ledger_empty">No receipts yet.</string>
     <string name="ledger_empty_sub">Answers made on this phone don’t need one — nothing left.</string>
     <string name="ledger_row">%1$s · %2$d characters · %3$s</string>
+    <!-- The same sealed text sent again. 1: model, 2: time -->
+    <string name="ledger_row_repeat">%1$s · asked again: what could Gemini guess · %2$s</string>
     <string name="ledger_row_a11y">Receipt %1$d. %2$s. Double-tap to show exactly what left.</string>
     <string name="ledger_exact">Exactly what left (sealed):</string>
     <string name="ledger_not_kept">(not kept)</string>
-    <string name="ledger_checks">Checks passed: %1$s · Seal %2$d ms · Network %3$d ms</string>
+    <!-- 1: checks passed, 2: seconds to seal, 3: seconds to answer -->
+    <string name="ledger_final_ok">Final check passed (%1$d of 7) · sealed in %2$s\u00A0s · answered in %3$s\u00A0s</string>
+    <string name="ledger_final_skipped">Final check was skipped (debug build) · sealed in %1$s\u00A0s · answered in %2$s\u00A0s</string>
+    <string name="ledger_details">Details</string>
+    <string name="ledger_checks_raw">checks %1$s</string>
     <string name="ledger_gate_ok">Gate passed</string>
     <string name="ledger_gate_bypassed">Gate bypassed</string>
     <string name="ledger_on_device_model">On this phone</string>
@@ -350,6 +374,7 @@
     <string name="vault_role_a11y">Role</string>
     <string name="vault_alias_hint">Other ways you write it, comma-separated (e.g. Raj, Mr Patel)</string>
     <string name="vault_alias_a11y">Aliases</string>
+    <string name="vault_alias_help">Add other ways you write this name, including in other scripts.</string>
     <string name="vault_add">Add</string>
     <string name="vault_empty">Nothing here yet.</string>
     <string name="vault_empty_sub">Add the names you never want to share — Airlock will catch them even if the on-device model misses one.</string>
@@ -385,6 +410,11 @@
     <string name="ev_none">No benchmark results are bundled with this build yet.</string>
     <string name="ev_mock_fallback">MOCK RUN — not real model results</string>
     <string name="ev_mock_body">These numbers come from scripted stand-in models, to show what the report looks like. Real results are published here after the final evaluation run.</string>
+    <string name="ev_pending_title">Results will appear here after the final evaluation run</string>
+    <string name="ev_pending_body">The benchmark is built, but so far it has only run with scripted stand-in models, so there are no real numbers yet. It measures how often a direct identifier leaves the device, how many names are caught, whether answers stay as useful as sending the raw text, and how many quick tasks never leave the device.</string>
+    <string name="ev_sample_title">See a sample report</string>
+    <string name="ev_sample_sub">made-up numbers, to show the layout</string>
+    <string name="ev_method">Method and code:</string>
     <string name="ev_leak">Leak rate</string>
     <string name="ev_leak_def">Share of documents where at least one direct identifier (name, address, number) left the device.</string>
     <string name="ev_names">Names caught</string>

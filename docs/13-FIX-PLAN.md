@@ -282,7 +282,7 @@ Port every engine change above to Swift and Kotlin as part of its own package. T
 
 | Gap | Platform | Reference on web | Note |
 |-----|----------|------------------|------|
-| "Protect this" | iPhone / Mac | `pipeline.protect`, `Review.tsx` `ProtectBar` | 🔒 touches `AirlockSeal` |
+| "Protect this" | iPhone / Mac | `pipeline.protect`, `Review.tsx` `ProtectBar` | 🔒 touches `AirlockSeal`. **Done 30 Nov** (`SealPipeline.protect`, `ReviewView` `ProtectBar`); the phrase is typed, not taken from a selection |
 | Proof mode | iPhone / Mac, Android | `engine/proof.ts`, `ui/screens/Proof.tsx` | Build with the FX-06 confirm step from the start |
 | Private tools + consent | iPhone / Mac, Android | `engine/tools.ts`, `Thread.tsx` `ConsentCard` | iPhone can use EventKit (read-only, with consent) instead of an imported file. Verify the function-calling API in each SDK first |
 | Sealed-history backup | iPhone / Mac, Android | `ai/sync.ts`, `app/syncDto.ts`, `firebase/firestore.rules` | Same DTOs; the rules already exist. Do not deploy rules changes without approval |

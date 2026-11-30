@@ -77,7 +77,7 @@ Xcode 27.2 + iOS 27.2 Simulator, Temurin 21 + Android command-line tools, Fireba
 
 | # | Task | Notes | Status |
 |---|------|-------|--------|
-| H-14 | Decide when to **link billing** (Blaze) to `airlock-hybrid-demo` | Needed for Cloud Functions, Agent Platform backend, Model Armor, SDP. Expected ~$10–25 through 16 Dec excluding the benchmark. Set a budget of $100 with alerts at 25/50/75/100% | ☐ |
+| H-14 | Decide when to **link billing** (Blaze) to the one project, `airlock-hybrid-dev-f1bb0` (on Blaze its Gemini calls stop being free-tier) | Needed for Cloud Functions, Agent Platform backend, Model Armor, SDP. Expected ~$10–25 through 16 Dec excluding the benchmark. Set a budget of $100 with alerts at 25/50/75/100% | ☐ |
 | H-15 | **Benchmark runs last, only with explicit owner permission, on a separate Google Cloud account.** | Agents build and test the bench with mocks only until then | ☐ |
 | H-16 | Request the **Google Account Quota, Sprint 3** (fits "benchmark last"): request by **Wed 25 Nov, 10:00 AM PT (11:30 PM IST)**; account arrives Fri 27 Nov, valid 4 days. ID + selfie verification first — start early | Devpost → #BuildHybridAI → Overview tab, section "Google Account Quota (optional)" → link "submitting this request form" (also Resources tab, step 2) | ☐ |
 
@@ -89,4 +89,4 @@ Xcode 27.2 + iOS 27.2 Simulator, Temurin 21 + Android command-line tools, Fireba
 | H-18 | Recruit 3–5 testers for 20-minute sessions (`docs/07-EVALUATION.md` §8) | 27–28 Nov | ☐ |
 | H-19 | Voice-over, YouTube upload (public, ≤ 3:00, English captions) | 29 Nov | ☐ |
 | H-20 | A team contact email for judges (debug-token registration offer) | Before submission | ☐ |
-| H-21 | Keep `airlock-hybrid-demo` funded and live until **16 Dec** | Through judging | ☐ |
+| H-21 | Keep `airlock-hybrid-dev-f1bb0` live until **16 Dec** | Through judging | ☐ |

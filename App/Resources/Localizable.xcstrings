@@ -8,16 +8,6 @@
     "%@ s": {},
     "%@ s · Apple's on-device model is doing this work locally": {},
     "%@ s · Demo mode: scripted on-device steps": {},
-    "%@ · %lld characters": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$@ · %2$lld characters"
-          }
-        }
-      }
-    },
     "%@ · calls: %lld": {},
     "%@%@": {
       "shouldTranslate": false
@@ -35,14 +25,18 @@
         }
       }
     },
+    "%lld characters": {},
     "%lld characters sent": {},
+    "%lld details found": {},
     "%lld details found so far · the on-device model is still reading": {},
+    "%lld things in this message could still point to you. See the suggestions below.": {},
     "(hidden code)": {},
     "(not kept)": {},
     "**%lld** answered on this device": {},
     "**^[%lld request](inflect: true)** sent to Gemini": {},
     ", possibly private": {},
     ". Can be sent as written.": {},
+    "1 detail found": {},
     "7 fixed checks, and the only way to make sealed text. If a known detail or code is left, it blocks.": {},
     "95%% interval %@–%@ · n = %lld · %@": {
       "localizations": {
@@ -62,16 +56,20 @@
     "AI is great. Oversharing isn't.": {},
     "Actions from a message": {},
     "Add": {},
+    "Add other ways you write this name, including in other scripts.": {},
     "Add someone": {},
     "Add the names you never want to share. Airlock catches them even if the on-device model misses one.": {},
     "Add your name and the people you never want to share. Stored only on this device, encrypted.": {},
     "Airlock couldn't check what someone could still guess. Read the sealed text carefully.": {},
     "Airlock couldn't start. Please reinstall the app.": {},
     "Airlock didn't send anything. The text you copied has your private details replaced, and the real ones stay here.": {},
+    "Airlock helps you understand and prepare. This isn't legal, medical or financial advice.": {},
     "Airlock hides who you are, not what happened. Detection isn't perfect, which is why you can review everything before it's sent. Airlock helps you understand and prepare; it doesn't give legal, medical or financial advice.": {},
     "Airlock hides who you are, not what happened. It finds names, places, contact details and IDs on your device and replaces them before anything is sent. Detection isn't perfect, so you always see exactly what leaves. Airlock helps you understand and prepare; it doesn't give legal, medical or financial advice.": {},
     "Airlock is starting": {},
     "Airlock lets you ask the smartest AI about private things, while the details that identify you stay on your device.": {},
+    "Airlock made %lld changes to hide more": {},
+    "Airlock made one change to hide more": {},
     "Airlock sent nothing for this answer, so no receipt was needed.": {},
     "Airlock still works: it seals with strict rules and asks you to check everything. Turn on Apple Intelligence in Settings for the full experience.": {},
     "Airlock still works: it seals with strict rules and asks you to review everything before anything is sent.": {},
@@ -103,21 +101,13 @@
     "Cancel": {},
     "Chain intact · ^[%lld receipt](inflect: true)": {},
     "Change %@": {},
+    "Changed to: %@": {},
     "Check before sending": {},
+    "Check codes: %@": {},
     "Checking for Apple's on-device model…": {},
     "Checking what could be guessed": {},
     "Checking what someone could still guess": {},
     "Checking what someone could still guess…": {},
-    "Checks passed: %@ · Seal %lld ms · Network %lld ms": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Checks passed: %1$@ · Seal %2$lld ms · Network %3$lld ms"
-          }
-        }
-      }
-    },
     "Choose how careful to be.": {},
     "Collapsed": {},
     "Contact": {},
@@ -147,6 +137,7 @@
     "Drop text to read it on this device": {},
     "Each detail becomes a placeholder like PERSON_1, or something general like “a large hospital”.": {},
     "Each layer lowers the leak rate": {},
+    "Each of these could have pointed to you. Undo any you'd rather send as written.": {},
     "Egress gate": {},
     "Every miss above is from a synthetic document. This is why Review always shows you exactly what will leave, and why “Protect this” exists.": {},
     "Every request gets a receipt showing exactly what left.": {},
@@ -155,7 +146,28 @@
     "Expanded": {},
     "Explain simply": {},
     "Explanation of a message": {},
+    "Final check passed (%lld of 7) · sealed in %@ s · answered in %@ s": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Final check passed (%1$lld of 7) · sealed in %2$@ s · answered in %3$@ s"
+          }
+        }
+      }
+    },
+    "Final check was skipped (debug build) · sealed in %@ s · answered in %@ s": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Final check was skipped (debug build) · sealed in %1$@ s · answered in %2$@ s"
+          }
+        }
+      }
+    },
     "Finds and seals private details on this device. Nothing is sent yet.": {},
+    "Finishing the check…": {},
     "Firebase isn't configured · demo mode": {},
     "Firebase isn't set up on this build, so Gemini can't be reached. Nothing was sent.": {},
     "First reply from the model": {},
@@ -189,16 +201,19 @@
     "Help with a message": {},
     "Hidden code, never shown": {},
     "Hidden secret, %@": {},
+    "Hide": {},
     "Hides more and always shows you what leaves. Best for very sensitive things.": {},
     "Hides names, contact details and IDs only.": {},
     "Hides names, places and numbers; keeps dates and amounts so answers stay useful.": {},
     "How Airlock is tested": {},
     "How Airlock works": {},
     "How Airlock works, 7 steps": {},
+    "I've read this and it's safe to send. The on-device model wasn't available, so names may not be hidden.": {},
     "ID": {},
     "ID number": {},
     "IDs": {},
     "In progress": {},
+    "In the Vault you can add other ways you write each name, including in other scripts.": {},
     "In the cloud": {},
     "It doesn't link to the receipt before it.": {},
     "It downloads in the background. Until then Airlock uses strict rules and asks you to check everything.": {},
@@ -232,23 +247,27 @@
     "Names and details Airlock always protects, even if the on-device model misses them. Encrypted and kept only on this device, never synced.": {},
     "Names caught": {},
     "New Sealed Request": {},
+    "New conversation": {},
     "No benchmark results are bundled with this build yet.": {},
     "No details sealed yet.": {},
     "No real AI calls are made. Launch without “-demo” to use Apple's on-device model and Gemini.": {},
     "No receipts yet.": {},
     "Not answered": {},
+    "Not ticked": {},
     "Nothing found by the rules · the on-device model is still reading": {},
     "Nothing has left this device. You'll see exactly what will be sent before it goes.": {},
     "Nothing here yet.": {},
     "Nothing is ever sent. Answers may be shorter.": {},
     "Nothing left this device, so no receipt was needed.": {},
     "Nothing to review.": {},
+    "Number / ID": {},
     "On this device · cloud unavailable · %@ s": {},
     "On this device · nothing sent yet": {},
     "On this device · nothing sent · %@ s": {},
     "On your device · your words never leave": {},
     "On-device AI is ready": {},
     "On-device model reading": {},
+    "One thing in this message could still point to you. See the suggestions below.": {},
     "Only the sealed text goes out": {},
     "Only the sealed version is sent, after a final check.": {},
     "Open": {},
@@ -269,6 +288,9 @@
     "Privacy dial": {},
     "Private details are sealed on this device before anything reaches Gemini.": {},
     "Protect %@": {},
+    "Protect it as": {},
+    "Protect it as %@": {},
+    "Protect something Airlock missed": {},
     "Protected": {},
     "Protected %@, %@": {
       "localizations": {
@@ -280,7 +302,9 @@
         }
       }
     },
+    "Protected every “%@”.": {},
     "Puts the real names back into the pasted answer on this device. Nothing is sent.": {},
+    "Puts your original wording back": {},
     "Questions to ask": {},
     "Quick tasks answered entirely on the device — nothing sent at all.": {},
     "Quick tasks are answered on this device; harder ones go to Gemini, sealed.": {},
@@ -305,12 +329,12 @@
     "Receipt #%lld doesn't match. Something changed it.": {},
     "Receipt %@": {},
     "Receipt %@ is in the Ledger.": {},
-    "Receipt %lld, %@, %lld characters, %@. %@": {
+    "Receipt %lld, %@, %@, %@. %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "new",
-            "value": "Receipt %1$lld, %2$@, %3$lld characters, %4$@. %5$@"
+            "value": "Receipt %1$lld, %2$@, %3$@, %4$@. %5$@"
           }
         }
       }
@@ -326,6 +350,7 @@
     "Request": {},
     "Restore": {},
     "Restore real details": {},
+    "Results will appear here after the final evaluation run": {},
     "Review": {},
     "Role": {},
     "Runs the final check and sends only the sealed version": {},
@@ -337,14 +362,16 @@
     "Seal on This Device": {},
     "Seal on this device": {},
     "Sealed on this device in %@ s": {},
-    "Sealed request": {},
     "Sealed request sent · answering…": {},
     "Sealed version copied": {},
     "Sealed · leaving your device": {},
     "Sealing hides who you are, not what happened. Ask Gemini what it can infer from the exact sealed text it already saw. Nothing new is sent, and you get a receipt.": {},
     "Sealing on your device": {},
     "Secret": {},
+    "See a sample report": {},
+    "See a sample report. Made-up numbers, to show the layout.": {},
     "See receipt": {},
+    "Send": {},
     "Sends the same sealed text again and writes a receipt": {},
     "Sent as written": {},
     "Settings": {},
@@ -352,16 +379,16 @@
     "Share of all personal names in the documents that were sealed before anything was sent.": {},
     "Share of documents where at least one direct identifier (name, address, number) left the device.": {},
     "Show": {},
+    "Show and change": {},
     "Show sealed": {},
     "Show what I wrote": {},
     "Shows AirlockBench results: leak rate, names caught, answer quality and what Airlock still misses": {},
+    "Shows every detail with a switch to protect it or send it as written": {},
     "Shows how long each step took on this device": {},
     "Shows the 7 steps from your words to a receipt": {},
     "Skip": {},
     "Some details might be private (amber dot). Decide whether to protect them.": {},
     "Some words could be a name or an ordinary word. Please check.": {},
-    "Someone could still guess %lld things about you. See below.": {},
-    "Someone could still guess one thing about you. See below.": {},
     "Someone else, e.g. Raj Patel": {},
     "Something went wrong. Nothing private was sent.": {},
     "Start": {},
@@ -385,11 +412,13 @@
     "The Keychain isn't available to this build, so your Vault and conversations are kept only until you quit.": {},
     "The answer comes back with placeholders": {},
     "The answer mentioned a placeholder Airlock doesn't know.": {},
+    "The benchmark is built, but so far it has only run with scripted stand-in models, so there are no real numbers yet. It measures how often a direct identifier leaves the device, how many names are caught, whether answers stay as useful as sending the raw text, and how many quick tasks never leave the device.": {},
     "The final check found %@ still in the text. Protect it above, or edit your message.": {},
     "The first receipt doesn't start the chain.": {},
     "The model declined to answer this request.": {},
     "The on-device model couldn't read part of this. Rules were used there. Please check it.": {},
     "The on-device model declined to read part of this. Rules were used there. Please check it.": {},
+    "The on-device model mentioned something we couldn't find in your text. Please read it through.": {},
     "The real names come back on your device.": {},
     "Their role to you": {},
     "These numbers come from scripted stand-in models, to show what the report looks like. Real results are published here after the final evaluation run.": {},
@@ -401,17 +430,23 @@
     "This device can't run Apple's on-device model": {},
     "This is exactly what will leave your device. Tap a protected detail to send it as written instead.": {},
     "This message no longer passes Airlock's check (your Vault changed), so it isn't sent again with follow-ups.": {},
+    "Tick the box above first to confirm you have read the text": {},
+    "Ticked": {},
     "Timing": {},
     "Too much? Next time, use **Protect this** on Review or a stricter dial. The details that give these away will be sealed too. Receipt %@ is in the Ledger.": {},
     "Try a sample (fictional)": {},
     "Try again": {},
     "Turn on Apple Intelligence": {},
+    "Type a word or phrase from your message. Every place it appears is replaced before sending, and the real words come back in the answer.": {},
+    "Undo": {},
+    "Undo this change": {},
     "Use suggestion": {},
     "Use the sealed text with any AI or person. Paste their reply here and Airlock puts the real details back, on this device only.": {},
     "Vault": {},
     "Verify chain": {},
     "Waiting": {},
     "Waiting for the answer": {},
+    "Was: %@": {},
     "What Airlock does and doesn't do": {},
     "What Gemini saw": {},
     "What could Gemini still guess?": {},
@@ -421,6 +456,7 @@
     "What you copied": {},
     "Where answers come from": {},
     "Who should always be protected?": {},
+    "Word or phrase to protect": {},
     "Yes, delete everything": {},
     "You": {},
     "You can also drop text or a .txt file here": {},
@@ -448,6 +484,7 @@
     "also “%@”": {},
     "an email, phone number, ID or code": {},
     "an explanation that reveals too much": {},
+    "asked again: what could Gemini guess": {},
     "because of “": {},
     "contact detail": {},
     "contact details": {},
@@ -457,6 +494,7 @@
     "details kept off the cloud this week": {},
     "e.g. Dear [[PERSON_1]], thanks for letting me know about [[LOC_1]]…": {},
     "e.g. Maya Chen": {},
+    "e.g. Mercy General Hospital": {},
     "e.g. Raj Patel": {},
     "from your Vault": {},
     "health detail": {},
@@ -479,7 +517,6 @@
     "place": {},
     "places": {},
     "possibly private": {},
-    "protected": {},
     "removed": {},
     "replaced": {},
     "role, e.g. landlord": {},
@@ -488,7 +525,9 @@
     "sent as written": {},
     "sent as “%@”": {},
     "unknown": {},
-    "you": {}
+    "you": {},
+    "· made-up numbers, to show the layout": {},
+    "“%@” isn't in your text.": {}
   },
   "version": "1.0"
 }

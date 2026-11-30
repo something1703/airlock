@@ -1,5 +1,16 @@
 package app.airlock.android.ui.screens
 
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.isTraversalGroup
+import app.airlock.android.ui.AckCheck
+import app.airlock.android.ui.DisclosureRow
+import app.airlock.android.ui.Hairline
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -122,7 +133,7 @@ import app.airlock.core.SealProgress
 import androidx.compose.ui.platform.LocalConfiguration
 
 @Composable
-fun ReviewScreen(session: AirlockSession, s: State, onSeal: () -> Unit) {
+fun ReviewScreen(session: AirlockSession, s: State) {
     val review = s.review ?: return
     when {
         review.failed -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -131,7 +142,7 @@ fun ReviewScreen(session: AirlockSession, s: State, onSeal: () -> Unit) {
             AirButton(stringResource(R.string.back), { session.cancelReview() })
         }
         review.result == null -> Sealing(review, rulesOnly = session.services.mode == AppMode.LIVE && s.availability != PhoneAvailability.AVAILABLE)
-        else -> Checked(session, s, review, onSeal)
+        else -> Checked(session, review)
     }
 }
 
@@ -265,6 +276,7 @@ private fun reasonText(r: ReviewReason): String = when (r) {
     is ReviewReason.PhoneUnavailable -> stringResource(R.string.reason_phone_unavailable)
     is ReviewReason.LlmFailed -> stringResource(R.string.reason_llm_failed)
     is ReviewReason.Refused -> stringResource(R.string.reason_refused)
+    is ReviewReason.ModelUnclear -> stringResource(R.string.reason_model_unclear)
     ReviewReason.LowConfidence -> stringResource(R.string.reason_low_confidence)
     ReviewReason.Ambiguous -> stringResource(R.string.reason_ambiguous)
     ReviewReason.SecretsFound -> stringResource(R.string.reason_secrets)
@@ -294,7 +306,7 @@ private fun describe(e: Entity): String = when (val a = e.action) {
 }
 
 @Composable
-private fun Checked(session: AirlockSession, s: State, review: Review, onSeal: () -> Unit) {
+private fun Checked(session: AirlockSession, review: Review) {
     val c = LocalAirlock.current
     val labels = rememberLabels()
     val haptics = LocalHapticFeedback.current
@@ -304,7 +316,10 @@ private fun Checked(session: AirlockSession, s: State, review: Review, onSeal: (
     var picked by remember { mutableStateOf(false) }
     val draft = result.draft
     val entities = draft.entities.sorted()
-    val sealedCount = entities.count { it.action != Action.Keep }
+    // "Replaced" = a placeholder or removed; details sent in general words are counted under "made less specific".
+    val replaced = entities.count { it.action != Action.Keep && it.action !is Action.Generalise }
+    val applied = review.accepted.filter { it.suggestion != null }
+    var showDetails by rememberSaveable { mutableStateOf(false) }
     val kept = entities.count { it.action == Action.Keep }
     val generalised = draft.replacements.count { it.kind == ReplacementKind.GENERALISED || it.kind == ReplacementKind.BUCKETED || it.kind == ReplacementKind.REDTEAM }
     val risks = session.pendingRisks(review)
@@ -346,7 +361,7 @@ private fun Checked(session: AirlockSession, s: State, review: Review, onSeal: (
                 }
                 else FlowText(sealedPreviewSegs(draft, labels) { e -> toggle(session, e, haptics) }, popIn = true)
             }
-            SummaryBar(sealedCount, generalised, kept, result.sealMs)
+            SummaryBar(replaced, generalised, kept, result.sealMs)
             TimingDetails(result.timings)
         }
 
@@ -359,6 +374,33 @@ private fun Checked(session: AirlockSession, s: State, review: Review, onSeal: (
                 Column {
                     Text(stringResource(R.string.redteam_pending_title), style = Type.bodyBold, color = c.text)
                     Small(stringResource(R.string.redteam_pending_body))
+                }
+            }
+        }
+
+        // FX-07: rewrites applied by default, each with the old wording and Undo.
+        if (applied.isNotEmpty()) {
+            val changedTo = stringResource(R.string.applied_changed_to)
+            val undoA11y = stringResource(R.string.undo_a11y)
+            Card(Modifier.enter(1)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    H2(pluralStringResource(R.plurals.applied_title, applied.size, applied.size))
+                    Small(stringResource(R.string.applied_body))
+                }
+                applied.forEach { r ->
+                    androidx.compose.runtime.key(r.id) {
+                        Hairline()
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                FlowText(withChipsSegs(r.evidence, draft.entities, labels), style = Type.body.copy(textDecoration = TextDecoration.LineThrough), color = c.text2)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("→", Modifier.semantics { contentDescription = changedTo }, style = Type.body, color = c.text2)
+                                    FlowText(withChipsSegs(r.suggestion.orEmpty(), draft.entities, labels), Modifier.weight(1f), style = Type.bodyBold)
+                                }
+                            }
+                            AirButton(stringResource(R.string.undo), { session.undoRisk(r) }, kind = ButtonKind.GHOST, compact = true, contentDescription = undoA11y)
+                        }
+                    }
                 }
             }
         }
@@ -408,23 +450,62 @@ private fun Checked(session: AirlockSession, s: State, review: Review, onSeal: (
         ProtectCard(session, phrase, picked) { phrase = it; picked = false }
 
         if (entities.isNotEmpty()) {
+            // Collapsed by default: the sealed text above is the thing to read; the list is for changing it.
             Card(Modifier.enter(3)) {
-                H2(stringResource(R.string.details_title))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    entities.forEach { e -> EntityRow(e, labels) { toggle(session, e, haptics) } }
+                DisclosureRow(showDetails, { showDetails = !showDetails }) {
+                    H2(pluralStringResource(R.plurals.details_found, entities.size, entities.size), Modifier.weight(1f))
+                    Small(stringResource(R.string.details_show))
+                }
+                AnimatedVisibility(showDetails, enter = revealIn(), exit = revealOut()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        entities.forEach { e -> EntityRow(e, labels) { toggle(session, e, haptics) } }
+                    }
                 }
             }
         }
 
-        TaskPills(review.task) { session.setReviewTask(it) }
-        Wrap {
-            AirButton(
-                stringResource(if (pending) R.string.seal_finishing else R.string.seal_send), onSeal,
-                kind = ButtonKind.PRIMARY, icon = AirlockIcons.Shield, enabled = !pending,
-            )
-            AirButton(stringResource(R.string.cancel), { session.cancelReview() }, kind = ButtonKind.GHOST)
-        }
+        // The task pills and Seal & send live in [ReviewActionBar], pinned above the tabs.
         Small(stringResource(R.string.review_note))
+    }
+}
+
+/**
+ * Web `.action-bar` (FX-07): what to ask for, Seal & send and Cancel, pinned to the bottom of Review so they are in
+ * reach however long the text is. In rules-only mode sending stays off until the confirmation is ticked.
+ */
+@Composable
+fun ReviewActionBar(session: AirlockSession, s: State, onSeal: () -> Unit, modifier: Modifier = Modifier) {
+    val review = s.review ?: return
+    val result = review.result ?: return
+    if (review.failed) return
+    val c = LocalAirlock.current
+    val pending = result.redTeamPending == true
+    val maxBar = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * 0.55f).toDp() }
+    Box(
+        modifier.fillMaxWidth().background(c.bg).drawBehind { drawLine(c.stroke, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxWidth()
+                // Very large fonts: the bar never takes more than about half the screen; it scrolls inside instead.
+                .heightIn(max = maxBar)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .semantics { isTraversalGroup = true },
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (review.rulesOnly) AckCheck(review.acknowledged, { session.acknowledgeRulesOnly(it) }, stringResource(R.string.ack_rules_only))
+            TaskPills(review.task, scroll = true) { session.setReviewTask(it) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AirButton(
+                    stringResource(if (pending) R.string.seal_finishing else R.string.seal_send), onSeal,
+                    kind = ButtonKind.PRIMARY, icon = AirlockIcons.Shield, enabled = !pending && !review.needsAck,
+                )
+                AirButton(stringResource(R.string.cancel), { session.cancelReview() }, kind = ButtonKind.GHOST)
+            }
+        }
     }
 }
 
@@ -519,11 +600,11 @@ private fun toggle(session: AirlockSession, e: Entity, haptics: androidx.compose
 }
 
 @Composable
-private fun SummaryBar(sealedCount: Int, generalised: Int, kept: Int, sealMs: Double) {
+private fun SummaryBar(replaced: Int, generalised: Int, kept: Int, sealMs: Double) {
     val c = LocalAirlock.current
     val still = reduceMotion()
     Wrap(spacing = 14.dp) {
-        for ((n, label) in listOf(sealedCount to R.string.summary_protected, generalised to R.string.summary_general, kept to R.string.summary_kept)) {
+        for ((n, label) in listOf(replaced to R.string.summary_replaced, generalised to R.string.summary_general, kept to R.string.summary_kept)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 AnimatedContent(
                     n,

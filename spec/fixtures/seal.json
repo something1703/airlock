@@ -34,7 +34,7 @@
       "expectedLegend": [
         [
           "CONTACT_1",
-          "contact details"
+          "an email address"
         ],
         [
           "PERSON_ME",
@@ -84,7 +84,7 @@
       "expectedLegend": [
         [
           "CONTACT_1",
-          "contact details"
+          "a phone number"
         ],
         [
           "PERSON_ME",
@@ -96,7 +96,7 @@
         ],
         [
           "LOC_1",
-          "a place mentioned in the message"
+          "an address"
         ]
       ]
     },
@@ -142,7 +142,7 @@
       "expectedLegend": [
         [
           "CONTACT_1",
-          "contact details"
+          "a phone number"
         ],
         [
           "PERSON_ME",
@@ -154,7 +154,7 @@
         ],
         [
           "LOC_1",
-          "a place mentioned in the message"
+          "an address"
         ]
       ]
     },

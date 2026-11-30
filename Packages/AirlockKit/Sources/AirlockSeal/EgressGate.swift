@@ -33,13 +33,14 @@ public struct GateBlocked: Error, Sendable, Hashable {
 /// Guarantees: deterministic; all of G1–G7 must pass or nothing is produced.
 /// - G6 draft and legend are already normalised (no zero-width/invisible characters,
 ///   NFKC-stable) and no word mixes Latin with Cyrillic/Greek letters.
-/// - G1 no Vault name or alias (except entries revealed this time) — checked on the
-///   text and on its homoglyph skeleton.
+/// - G1 no Vault name or alias, nor any single word of one (`NameParts`), except entries
+///   revealed this time — checked on the text and on its homoglyph skeleton.
 /// - G2 no surface form of any entity that must not leave (placeholder, block,
-///   generalise); plus person-name tokens (≥ 3 letters, case-sensitive, excluding
-///   common words) — text and skeleton.
+///   generalise), no sub-phrase of one and none of its single name words in any
+///   letter case (everyday words and two-letter names only as written) — text and skeleton.
 /// - G3 no contact / ID / secret / street-address pattern hit, except values the
-///   user explicitly chose to keep.
+///   user explicitly chose to keep; and no sealed contact, ID or secret in another
+///   spelling (other separators or letter case, an email spelled out).
 /// - G4 every placeholder is canonical and explained by the legend.
 /// - G5 legend lines contain no surface forms, Vault terms or pattern hits.
 /// - G7 size within limits.
@@ -103,7 +104,9 @@ public struct EgressGate: Sendable {
         }
 
         let terms = protectedTerms(entities: entities, revealed: revealed)
-        let masked = Self.maskPlaceholders(text)
+        let legendIDs = Set(legend.map(\.placeholder))
+        let known = legendIDs.union(entities.entities.keys)
+        let masked = Self.maskPlaceholders(text, known: known)
 
         // G1 / G2 on the text and its homoglyph skeleton.
         hits += termHits(in: masked, terms: terms, legendIndex: nil)
@@ -113,9 +116,22 @@ public struct EgressGate: Sendable {
             hits.append(GateHit(check: .g3Patterns, category: p.category, span: p.span, legendIndex: nil))
         }
 
+        // G3 — a sealed contact, ID or secret must not reappear in another spelling (separators, case, spelled out).
+        let sealedValues = entities.sorted.filter {
+            $0.action.mustNotEgress && ($0.category == .contact || $0.category == .id || $0.category == .secret)
+        }
+        let squeezed = sealedValues.isEmpty ? nil : Mentions.Squeezed(masked)
+        for e in sealedValues {
+            guard let squeezed else { break }
+            if let vid = e.vaultEntryID, revealed.contains(vid) { continue }
+            for form in e.surfaceForms.sorted() where !kept.contains(FoldedSearch.fold(form)) {
+                for span in Mentions.respelledRanges(of: form, in: squeezed) {
+                    hits.append(GateHit(check: .g3Patterns, category: e.category, span: span, legendIndex: nil))
+                }
+            }
+        }
+
         // G4 — placeholders well-formed and explained.
-        let legendIDs = Set(legend.map(\.placeholder))
-        let known = legendIDs.union(entities.entities.keys)
         for token in PlaceholderParser(knownIDs: known).tokens(in: text) {
             let explained = requireLegend ? legendIDs.contains(token.id) : entities[token.id] != nil
             if !token.isCanonical || !explained {
@@ -156,9 +172,13 @@ public struct EgressGate: Sendable {
     func protectedTerms(entities: EntityMap, revealed: Set<String>) -> [Term] {
         var terms: [Term] = []
         for entry in vault where !revealed.contains(entry.id) {
+            let parts = entry.nameParts
+            // A one-word alias that is an everyday word ("Will") is checked in the case it was saved in.
+            let sensitive = Set(parts.filter(\.caseSensitive).map(\.text))
             terms += entry.allTerms.filter { $0.utf16.count >= 2 }.map {
-                Term(text: $0, check: .g1VaultTerms, category: entry.category, caseSensitive: false)
+                Term(text: $0, check: .g1VaultTerms, category: entry.category, caseSensitive: sensitive.contains($0))
             }
+            terms += parts.map { Term(text: $0.text, check: .g1VaultTerms, category: entry.category, caseSensitive: $0.caseSensitive) }
         }
         for e in entities.sorted where e.action.mustNotEgress {
             if let vid = e.vaultEntryID, revealed.contains(vid) { continue }
@@ -168,55 +188,44 @@ public struct EgressGate: Sendable {
     }
 
     /// Every way an entity could still show up: whole surface forms (case-insensitive), plus for
-    /// people, organisations and places:
-    /// - contiguous sub-phrases of ≥ 2 words ("Mercy General" from "Mercy General Hospital"), case-insensitive;
-    /// - distinctive single words (≥ 3 letters for people, ≥ 4 otherwise), **case-sensitive**,
-    ///   excluding everyday words and generic place/organisation words ("Hospital", "Street").
+    /// people, organisations and places contiguous sub-phrases of ≥ 2 words ("Mercy General" from
+    /// "Mercy General Hospital") and its single-word `NameParts`. Shared with generaliser validation.
     static func entityTerms(_ e: Entity) -> [Term] {
-        let forms = e.surfaceForms.filter { $0.utf16.count >= 2 }
-        var terms = forms.map { Term(text: $0, check: .g2SurfaceForms, category: e.category, caseSensitive: false) }
-        guard [.person, .org, .location].contains(e.category) else { return terms }
+        let forms = e.surfaceForms.filter { $0.utf16.count >= 2 }.sorted { JSText.precedes($0, $1) }
+        let named = e.category == .person || e.category == .org || e.category == .location
+        let parts = named ? NameParts.parts(of: forms, category: e.category, fromVault: e.vaultEntryID != nil) : []
+        // A one-word form that is an everyday word ("Will", "Rose", "Mercy") is checked in the case it was written in.
+        let sensitive = Set(parts.filter(\.caseSensitive).map(\.text))
+        var terms = forms.map { Term(text: $0, check: .g2SurfaceForms, category: e.category, caseSensitive: sensitive.contains($0)) }
+        guard named else { return terms }
         var phrases: Set<String> = []
-        var singles: Set<String> = []
         for form in forms {
-            let words = form.split(whereSeparator: { $0.isWhitespace || $0 == "-" || $0 == "," })
-                .map { $0.trimmingCharacters(in: .punctuationCharacters.union(.symbols)) }.filter { !$0.isEmpty }
+            let words = JSText.split(form) { JSText.isWhitespace($0) || $0 == "," || $0 == "-" }.map(JSText.stripEdges).filter { !$0.isEmpty }
             if words.count >= 3 {
                 for n in 2..<words.count {
                     for i in 0...(words.count - n) { phrases.insert(words[i..<(i + n)].joined(separator: " ")) }
                 }
             }
-            let minLength = e.category == .person ? 3 : 4
-            for w in words where w.count >= minLength && w.first?.isUppercase == true {
-                let lower = w.lowercased()
-                if commonWords.contains(lower) || genericPlaceWords.contains(lower) || w.allSatisfy(\.isNumber) { continue }
-                singles.insert(w)
-            }
         }
         let all = Set(forms)
-        terms += phrases.subtracting(all).map { Term(text: $0, check: .g2SurfaceForms, category: e.category, caseSensitive: false) }
-        terms += singles.subtracting(all).map { Term(text: $0, check: .g2SurfaceForms, category: e.category, caseSensitive: true) }
+        terms += phrases.subtracting(all).sorted { JSText.precedes($0, $1) }
+            .map { Term(text: $0, check: .g2SurfaceForms, category: e.category, caseSensitive: false) }
+        terms += parts.filter { !all.contains($0.text) }
+            .map { Term(text: $0.text, check: .g2SurfaceForms, category: e.category, caseSensitive: $0.caseSensitive) }
         return terms
     }
-
-    /// Generic words inside organisation and place names — never identifying on their own.
-    static let genericPlaceWords: Set<String> = [
-        "hospital", "clinic", "medical", "centre", "center", "health", "care", "general", "university", "college", "school",
-        "academy", "institute", "bank", "group", "company", "corp", "corporation", "inc", "ltd", "llc", "limited", "partners",
-        "services", "solutions", "logistics", "properties", "property", "management", "realty", "holdings", "international",
-        "national", "global", "city", "county", "state", "north", "south", "east", "west", "new", "saint", "street", "road",
-        "avenue", "lane", "drive", "court", "place", "park", "square", "apartment", "apartments", "unit", "suite", "floor",
-        "view", "hill", "valley", "lake", "river", "church", "office", "department", "agency", "council", "trust", "foundation",
-    ]
 
     func termHits(in text: String, terms: [Term], legendIndex: Int?) -> [GateHit] {
         let skeleton = Homoglyphs.skeleton(text)
         let haystacks = skeleton == text ? [text] : [text, skeleton]
         var hits: [GateHit] = []
         var seen: Set<TextSpan> = []
+        // Fold each haystack once, not once per term.
+        let folded = haystacks.map { FoldedSearch.Prefolded($0) }
         for term in terms {
-            for hay in haystacks {
-                for span in FoldedSearch.ranges(of: term.text, in: hay, caseSensitive: term.caseSensitive) where !seen.contains(span) {
+            for (hay, pre) in zip(haystacks, folded) {
+                for span in FoldedSearch.ranges(of: term.text, in: hay, caseSensitive: term.caseSensitive, prefolded: pre)
+                where !seen.contains(span) {
                     seen.insert(span)
                     hits.append(GateHit(check: term.check, category: term.category, span: span, legendIndex: legendIndex))
                 }
@@ -233,24 +242,17 @@ public struct EgressGate: Sendable {
         }
     }
 
-    /// First names that are also everyday words — not checked case-sensitively as bare tokens.
-    static let commonWords: Set<String> = [
-        "will", "may", "june", "april", "august", "rose", "grace", "hope", "joy", "faith", "mark", "bill", "frank",
-        "art", "sky", "river", "dawn", "summer", "autumn", "winter", "ray", "rich", "sunny", "honey", "page", "pat",
-        "sue", "jack", "max", "victor", "trust", "ivy", "lily", "daisy", "ruby", "pearl", "amber", "crystal", "sandy",
-        "rusty", "brook", "gay", "holly", "jean", "rob", "drew", "chase", "hunter", "mason", "cash", "king", "queen",
-        "young", "white", "black", "brown", "green", "gray", "grey", "long", "little", "small", "good", "best", "street",
-        "the", "and", "for", "you", "your", "our", "his", "her", "dear", "mom", "dad", "mum", "aunt", "uncle", "grandma",
-        "mrs", "miss", "prof", "sir", "madam", "dame", "lord", "lady", "doctor",
-    ]
-
-    /// Canonical placeholder tokens replaced by spaces of equal UTF-16 length, so term and
-    /// pattern searches never match inside our own `[[PERSON_ME]]`-style tokens.
-    static func maskPlaceholders(_ text: String) -> String {
+    /// This draft's own placeholder tokens replaced by quote marks of equal UTF-16 length: a boundary for every
+    /// rule and never a value, so term and pattern searches never match inside `[[PERSON_ME]]` and a
+    /// "password is …" rule can't re-fire on the next word after its secret was sealed (UX-13).
+    /// Anything else shaped like a placeholder ("[[KUMAR_1]]") is ordinary text and is left to the checks.
+    static func maskPlaceholders(_ text: String, known: Set<PlaceholderID>) -> String {
+        let ids = Set(known.map(\.description))
         let ns = NSMutableString(string: text)
-        let regex = try? NSRegularExpression(pattern: #"\[\[[A-Z]+_(?:[0-9]+|ME)\]\]"#)
-        for m in (regex?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? []).reversed() {
-            ns.replaceCharacters(in: m.range, with: String(repeating: " ", count: m.range.length))
+        let regex = try? NSRegularExpression(pattern: #"\[\[([A-Z]+_(?:[0-9]+|ME))\]\]"#)
+        for m in (regex?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? []).reversed()
+        where ids.contains(ns.substring(with: m.range(at: 1))) {
+            ns.replaceCharacters(in: m.range, with: String(repeating: "\"", count: m.range.length))
         }
         return ns as String
     }

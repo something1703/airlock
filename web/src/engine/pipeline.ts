@@ -2,6 +2,7 @@ import type { AppConfig } from "../core/appConfig";
 import type { PhoneAvailability, PhoneOnlyEngine } from "./engines";
 import { firstJsonObject, generalKey, LLMDetector, type LLMDetectionReport } from "./llmDetector";
 import { plausibleGeneral } from "./generaliser";
+import { expandNameMentions, expandValueMentions } from "./mentions";
 import { merge, type Mention, type MergeResult } from "./merger";
 import { normalise, MAX_INPUT_UTF16, type NormalisedText } from "./normaliser";
 import type { PatternDetector } from "./patterns";
@@ -40,6 +41,7 @@ export type ReviewReason =
   | { kind: "phoneUnavailable"; availability: PhoneAvailability }
   | { kind: "llmFailed"; chunks: number[] }
   | { kind: "refused"; chunks: number[] }
+  | { kind: "modelUnclear"; count: number }
   | { kind: "lowConfidence" }
   | { kind: "ambiguous" }
   | { kind: "secretsFound" }
@@ -122,6 +124,7 @@ export class SealPipeline {
     const normalised = normalise(raw.slice(0, MAX_INPUT_UTF16));
     const text = normalised.text;
     const candidates = [...new VaultMatcher(this.vault).detect(text), ...this.patterns.detect(text)];
+    candidates.push(...expandValueMentions(text, candidates));
     const tRules = performance.now();
     timings.rulesMs = tRules - t0;
     progress({ kind: "rulesReady", preview: rulesPreview(text, candidates) });
@@ -131,6 +134,7 @@ export class SealPipeline {
     timings.detectCalls = meter.calls("detect");
     timings.repairCalls = meter.calls("detect-repair");
     candidates.push(...report.candidates);
+    candidates.push(...expandNameMentions(text, candidates, existing));
 
     const m = merge(candidates, text, existing, this.vault);
     const policy = new PolicyEngine(this.settings.dial, this.settings.policy);
@@ -273,6 +277,7 @@ function finalise(r: SealResult, mode: ReviewMode): SealResult {
   if (r.detection.unavailable !== null) reasons.push({ kind: "phoneUnavailable", availability: r.detection.unavailable });
   if (r.detection.failedChunks.length) reasons.push({ kind: "llmFailed", chunks: r.detection.failedChunks });
   if (r.detection.refusedChunks.length) reasons.push({ kind: "refused", chunks: r.detection.refusedChunks });
+  if (r.detection.unclear > 0) reasons.push({ kind: "modelUnclear", count: r.detection.unclear });
   const present = new Set(r.merge.mentions.map((x) => x.entityId));
   const lowConfidenceSealed = [...present].some((id) => {
     const e = r.draft.entities.get(id);

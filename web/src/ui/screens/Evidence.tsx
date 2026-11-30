@@ -56,21 +56,9 @@ function Ablation({ e }: { e: Evidence }) {
   );
 }
 
-export function EvidenceScreen() {
-  const s = useSession();
-  const e = loadEvidence(s.services.config.string("evidence_json"));
-  useEffect(() => {
-    window.scrollTo({ top: 0 }); // opened from deep in Settings
-  }, []);
-  if (!e) return <div className="stack"><h1>How Airlock is tested</h1><Banner tone="info" title="No benchmark results are bundled with this build yet." /></div>;
-  const langs = e.languages.map((l) => LANG[l] ?? l).join(", ");
-  const date = new Date(e.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+function Report({ e, langs, date }: { e: Evidence; langs: string; date: string }) {
   return (
-    <div className={`stack ev-screen${e.mock ? " is-mock" : ""}`}>
-      <div>
-        <h1>How Airlock is tested</h1>
-        <p className="sub" style={{ margin: 0 }}>AirlockBench runs the same privacy engine on synthetic documents — fictional people, places and numbers — and measures what still gets through.</p>
-      </div>
+    <>
       {e.mock && (
         <Banner tone="warn" title={e.label ?? "MOCK RUN — not real model results"}>
           These numbers come from scripted stand-in models, to show what the report looks like. Real results are published here after the final evaluation run.
@@ -95,6 +83,38 @@ export function EvidenceScreen() {
         </div>
       )}
       <p className="small">Measured on {e.n} synthetic documents in {langs} on {date} ({e.dataset}, {e.split} split). Method and code: <a href={e.method} target="_blank" rel="noreferrer">github.com/something1703/airlock/eval</a>.</p>
+    </>
+  );
+}
+
+export function EvidenceScreen() {
+  const s = useSession();
+  const e = loadEvidence(s.services.config.string("evidence_json"));
+  useEffect(() => {
+    window.scrollTo({ top: 0 }); // opened from deep in Settings
+  }, []);
+  if (!e) return <div className="stack"><h1>How Airlock is tested</h1><Banner tone="info" title="No benchmark results are bundled with this build yet." /></div>;
+  const langs = e.languages.map((l) => LANG[l] ?? l).join(", ");
+  const date = new Date(e.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  return (
+    <div className={`stack ev-screen${e.mock ? " is-mock" : ""}`}>
+      <div>
+        <h1>How Airlock is tested</h1>
+        <p className="sub" style={{ margin: 0 }}>AirlockBench runs the same privacy engine on synthetic documents — fictional people, places and numbers — and measures what still gets through.</p>
+      </div>
+      {e.mock ? (
+        <>
+          <div className="card stack" style={{ gap: 8 }}>
+            <h2 style={{ margin: 0 }}>Results will appear here after the final evaluation run</h2>
+            <p className="small" style={{ margin: 0 }}>The benchmark is built, but so far it has only run with scripted stand-in models, so there are no real numbers yet. It measures how often a direct identifier leaves the device, how many names are caught, whether answers stay as useful as sending the raw text, and how many quick tasks never leave the device.</p>
+          </div>
+          <details className="card ev-sample">
+            <summary><b>See a sample report</b> <span className="small">· made-up numbers, to show the layout</span></summary>
+            <div className="stack" style={{ marginTop: 14 }}><Report e={e} langs={langs} date={date} /></div>
+          </details>
+          <p className="small">Method and code: <a href={e.method} target="_blank" rel="noreferrer">github.com/something1703/airlock/eval</a>.</p>
+        </>
+      ) : <Report e={e} langs={langs} date={date} />}
     </div>
   );
 }
