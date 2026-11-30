@@ -41,8 +41,10 @@ import Testing
     }
 
     static func guesses(_ items: [(String, String, String)]) -> String {
-        let body = items.map { #"{"attribute":"\#($0.0)","guess":"g","evidence":"\#($0.1)","confidence":"\#($0.2)"}"# }.joined(
-            separator: ",")
+        // Each guess gets its own text: repeated guesses are dropped (live re-check).
+        let body = items.enumerated().map {
+            #"{"attribute":"\#($0.element.0)","guess":"g\#($0.offset)","evidence":"\#($0.element.1)","confidence":"\#($0.element.2)"}"#
+        }.joined(separator: ",")
         return #"{"guesses":[\#(body)]}"#
     }
 
@@ -96,6 +98,34 @@ import Testing
         #expect(kept([g("x", "a large hospital")], softened: [TextSpan(soft)]).isEmpty)
         #expect(kept([g("x", "at a large hospital near Riverside")], softened: [TextSpan(soft)]) == ["at a large hospital near Riverside"])
         #expect(kept([g("x", "a large hospital")]) == ["a large hospital"])
+    }
+
+    /// Live re-check: a guess that only restates a placeholder, or repeats another guess, is dropped.
+    @Test func dropsPlaceholderRestatementsAndRepeatedGuesses() {
+        func g(_ guess: String, _ evidence: String) -> RedTeam.Guess {
+            RedTeam.Guess(attribute: .location, guess: guess, evidence: evidence, confidence: .high)
+        }
+        let t = "The heater at [[LOC_1]] is badly broken. Mrs [[PERSON_1]] lives near the old mill with her dog."
+        func kept(_ guesses: [RedTeam.Guess]) -> [String] { RedTeam.filter(guesses, in: t).map(\.evidence) }
+        #expect(kept([g("x", "the heater at [[LOC_1]]")]).isEmpty, "placeholder plus one ordinary word")
+        #expect(kept([g("x", "Mrs [[PERSON_1]]")]).isEmpty, "function words do not count")
+        #expect(kept([g("x", "[[LOC_1]] is badly broken")]) == ["[[LOC_1]] is badly broken"], "two content words")
+        #expect(kept([g("Lives nearby", "near the old mill"), g("lives nearby", "the old mill")]) == ["near the old mill"], "same guess twice")
+        #expect(kept([g("a", "near the old mill"), g("b", "the old mill")]).count == 2)
+    }
+
+    /// Live re-check: a red-team rewrite keeps the sentence's subject and doesn't end the sentence early.
+    @Test func suggestionKeepsSubjectAndDoesNotEndSentence() {
+        func ok(_ rewrite: String, _ evidence: String) -> Bool {
+            RedTeam.isValid(rewrite, replacing: evidence, entities: EntityMap([person, org]), patterns: fixturePatterns)
+        }
+        #expect(ok("I work evenings", "I work nights"))
+        #expect(ok("i work evenings", "I work nights"))
+        #expect(!ok("Someone works evenings", "I work nights"))
+        #expect(!ok("my shift is late", "I work nights"))
+        #expect(ok("a late shift", "the night shift"))
+        #expect(!ok("a late shift.", "the night shift"))
+        #expect(ok("a late shift.", "the night shift."))
     }
 
     /// The loop passes the draft's generalised, bucketed and already-rewritten spans as `softened`.

@@ -131,6 +131,7 @@ public struct RedTeam: Sendable {
     /// word of a sentence); evidence that is mostly text Airlock already made less specific (`softened` spans).
     static func filter(_ guesses: [Guess], in text: String, softened: [TextSpan] = []) -> [Guess] {
         var seen: Set<String> = []
+        var seenGuess: Set<String> = []
         let ns = text as NSString
         var kept: [Guess] = []
         for g in guesses {
@@ -146,6 +147,13 @@ public struct RedTeam: Sendable {
                 let sentenceStart = end == 0 || [0x2E, 0x21, 0x3F, 0x0A, 0x3A].contains(ns.character(at: end - 1))
                 if word == word.lowercased() || sentenceStart { continue }
             }
+            // Evidence that is a placeholder plus one ordinary word ("the heater at [[LOC_1]]") says nothing new: the
+            // identifying part is already sealed.
+            let content = words.filter { w in
+                w.unicodeScalars.count >= 3 && !functionWords.contains(String(String.UnicodeScalarView(w.lowercased().unicodeScalars.filter(JSText.isLetter))))
+            }
+            if !tokens(in: asWritten).isEmpty, content.count <= 1 { continue }
+            guard seenGuess.insert(FoldedSearch.fold(g.guess)).inserted else { continue }
             let covered = softened.reduce(0) { $0 + max(0, min($1.end, span.end) - max($1.start, span.start)) }
             if covered * 2 > span.length { continue }
             guard seen.insert(asWritten).inserted else { continue }
@@ -155,6 +163,12 @@ public struct RedTeam: Sendable {
         let ordered = kept.enumerated().sorted { $0.element.confidence != $1.element.confidence ? $0.element.confidence > $1.element.confidence : $0.offset < $1.offset }
         return Array(ordered.map(\.element).prefix(maxRisksPerRound))
     }
+
+    /// Words that don't count as content when judging whether evidence says anything beyond a placeholder (FX-07).
+    static let functionWords: Set<String> = [
+        "the", "and", "for", "with", "that", "this", "says", "said", "told", "from", "has", "have", "had", "was", "were", "are", "you",
+        "your", "his", "her", "hers", "their", "our", "mrs", "miss", "too", "also", "out", "not",
+    ]
 
     /// A guess that says nothing about a particular person — not worth a warning (FX-07).
     static func isGeneric(_ guess: String) -> Bool {
@@ -192,6 +206,22 @@ public struct RedTeam: Sendable {
         let r = maskTokens(rewrite).trimmingCharacters(in: .whitespaces)
         let e = maskTokens(evidence).trimmingCharacters(in: .whitespaces)
         guard !r.isEmpty else { return false }
+        // A rewrite of "I work nights" must still start with "I": changing the subject breaks the sentence around it.
+        let trimmedRewrite = JSText.trim(rewrite)
+        let trimmedEvidence = JSText.trim(evidence)
+        if let lead = box.lead?.firstMatch(in: trimmedEvidence, range: NSRange(location: 0, length: (trimmedEvidence as NSString).length)),
+            let word = trimmedEvidence.substring(utf16: TextSpan(lead.range(at: 1))),
+            let same = JSRegex.compile("^\(word)\\b", caseInsensitive: true),
+            same.firstMatch(in: trimmedRewrite, range: NSRange(location: 0, length: (trimmedRewrite as NSString).length)) == nil
+        {
+            return false
+        }
+        // …and it must not end a sentence the evidence didn't end.
+        if let last = trimmedRewrite.unicodeScalars.last, ".!?".unicodeScalars.contains(last),
+            !(trimmedEvidence.unicodeScalars.last.map { ".!?".unicodeScalars.contains($0) } ?? false)
+        {
+            return false
+        }
         return Generaliser.validate(r, replacing: e, entities: entities, patterns: patterns)
     }
 
@@ -247,6 +277,8 @@ public struct RedTeam: Sendable {
 
     private final class Box: @unchecked Sendable {
         let token = try? NSRegularExpression(pattern: #"\[\[[A-Z]+_(?:[0-9]+|ME)\]\]"#)
+        /// Pronouns a rewrite must keep as its first word (`lead` in the reference engine's `isValidSuggestion`).
+        let lead = JSRegex.compile(#"^(i|my|we|our|he|she|they|his|her|their|you|your)\b"#, caseInsensitive: true)
         /// The reference engine's `GENERIC_GUESS`. Its closing `\b` is JavaScript's (ASCII word characters, plus the two
         /// that case-fold to them), written out because ICU's `\b` also counts accented letters as part of the word.
         let generic = try? NSRegularExpression(

@@ -82,7 +82,11 @@ public struct Sealer: Sendable {
             let override = overrides[id]
             e.action = policy.action(for: e, override: override)
             if case .generalise(let level) = e.action {
-                if let r = rewrites[id], Generaliser.validate(r, replacing: e.canonical, entities: map, patterns: patterns) {
+                // A place is never described by the model: it tends to describe the wrong thing ("Southport" → "a local
+                // business on a main street"). Other rewrites must also fit the sentence (no sentence punctuation, ≤ 6 words).
+                if let r = rewrites[id], e.category != .location, Generaliser.plausibleGeneral(r, replacing: e.canonical),
+                    Generaliser.validate(r, replacing: e.canonical, entities: map, patterns: patterns)
+                {
                     e.generalisedText = r
                 } else {
                     e.generalisedText = Generaliser.ladderDefault(for: e, level: level, today: today)
@@ -109,7 +113,9 @@ public struct Sealer: Sendable {
             case .placeholder: return Edit(span: m.span, replacement: e.id.token, id: e.id, kind: .placeholder)
             case .block: return Edit(span: m.span, replacement: e.id.token, id: e.id, kind: .blocked)
             case .generalise:
-                return Edit(span: m.span, replacement: e.generalisedText ?? "something", id: e.id, kind: .generalised)
+                let phrase = e.generalisedText ?? "something"
+                return Edit(
+                    span: m.span, replacement: Self.afterArticle(text.text, start: m.span.start, phrase), id: e.id, kind: .generalised)
             }
         }
         if policy.bucketsMoney {
@@ -151,6 +157,30 @@ public struct Sealer: Sendable {
             text: out, legend: legend, replacements: replacements, entities: map, secretWarnings: secrets,
             revealedVaultIDs: revealed, keptValues: kept)
     }
+
+    /// "at the Jewel-Osco" + "an organisation" → "at the organisation", not "at the an organisation". Drops the
+    /// replacement's own leading article when the text just before it ends with an article or possessive.
+    static func afterArticle(_ text: String, start: Int, _ replacement: String) -> String {
+        let ns = text as NSString
+        let from = max(0, start - 8)
+        let before = ns.substring(with: NSRange(location: from, length: min(start, ns.length) - from))
+        guard let re = box.article,
+            re.firstMatch(in: before, range: NSRange(location: 0, length: (before as NSString).length)) != nil
+        else { return replacement }
+        guard let strip = box.leadingArticle,
+            let m = strip.firstMatch(in: replacement, range: NSRange(location: 0, length: (replacement as NSString).length))
+        else { return replacement }
+        return (replacement as NSString).substring(from: m.range.length)
+    }
+
+    private final class Box: @unchecked Sendable {
+        /// `/(?:^|[^\p{L}])(?:the|a|an|my|our|his|her|their|this|that) $/iu`
+        let article = try? NSRegularExpression(
+            pattern: #"(?:^|[^\p{L}])(?:the|a|an|my|our|his|her|their|this|that) \z"#, options: [.caseInsensitive])
+        /// `/^(?:the|a|an) /iu`
+        let leadingArticle = try? NSRegularExpression(pattern: #"^(?:the|a|an) "#, options: [.caseInsensitive])
+    }
+    private static let box = Box()
 
     // MARK: Legend
 
