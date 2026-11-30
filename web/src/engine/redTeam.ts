@@ -33,6 +33,8 @@ export interface RedTeamResult {
 
 export const MAX_RISKS_PER_ROUND = 3;
 
+const FUNCTION_WORDS = new Set(["the", "and", "for", "with", "that", "this", "says", "said", "told", "from", "has", "have", "had", "was", "were", "are", "you", "your", "his", "her", "hers", "their", "our", "mrs", "miss", "too", "also", "out", "not"]);
+
 /** Guesses that say nothing about a particular person — not worth a warning (FX-07). */
 const GENERIC_GUESS = /^(?:(?:is|are|was) )?(?:an? |the )?(?:team member|member of a team|employee|worker|person|adult|human|someone|writer|user|customer|tenant|works? (?:for|at|in) (?:an? |the )?(?:company|business|organi[sz]ation|team|office|job))\b/iu;
 const TOKEN = /\[\[[A-Z]+_(?:[0-9]+|ME)\]\]/g;
@@ -72,6 +74,11 @@ export function isValidSuggestion(rewrite: string, evidence: string, entities: E
   if (tokensIn(rewrite).join() !== tokensIn(evidence).join()) return false;
   const r = maskTokens(rewrite).trim();
   if (!r) return false;
+  // A rewrite of "I work nights" must still start with "I": changing the subject breaks the sentence around it.
+  const lead = /^(i|my|we|our|he|she|they|his|her|their|you|your)\b/iu.exec(evidence.trim());
+  if (lead && !new RegExp(`^${lead[1]}\\b`, "iu").test(rewrite.trim())) return false;
+  // …and it must not end a sentence the evidence didn't end.
+  if (/[.!?]$/u.test(rewrite.trim()) && !/[.!?]$/u.test(evidence.trim())) return false;
   return validateRewrite(r, maskTokens(evidence).trim(), entities, patterns);
 }
 
@@ -203,6 +210,7 @@ export class RedTeam {
  */
 export function filterGuesses(guesses: Guess[], text: string, softened: readonly TextSpan[] = []): Guess[] {
   const seen = new Set<string>();
+  const seenGuess = new Set<string>();
   const kept: Guess[] = [];
   for (const g of guesses) {
     if (confidenceRank(g.confidence) < confidenceRank("medium")) continue;
@@ -217,6 +225,13 @@ export function filterGuesses(guesses: Guess[], text: string, softened: readonly
       const sentenceStart = before === "" || /[.!?\n:]$/u.test(before);
       if (words[0] === words[0]!.toLowerCase() || sentenceStart) continue;
     }
+    // Evidence that is a placeholder plus one ordinary word ("the heater at [[LOC_1]]") says nothing new: the
+    // identifying part is already sealed.
+    const content = words.filter((w) => [...w].length >= 3 && !FUNCTION_WORDS.has(w.toLowerCase().replace(/[^\p{L}]/gu, "")));
+    if (tokensIn(asWritten).length > 0 && content.length <= 1) continue;
+    const guessKey = fold(g.guess);
+    if (seenGuess.has(guessKey)) continue;
+    seenGuess.add(guessKey);
     const covered = softened.reduce((n, sp) => n + Math.max(0, Math.min(sp.end, span.end) - Math.max(sp.start, span.start)), 0);
     if (covered * 2 > span.end - span.start) continue;
     if (seen.has(asWritten)) continue;

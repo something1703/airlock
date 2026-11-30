@@ -1425,7 +1425,7 @@
       "text": "I was born on 4th of March 1989. Born in 1989, a 37-year-old.",
       "vault": [],
       "modelItems": [],
-      "expectedText": "I was born on a general thing. Born in a general thing, a a general thing.",
+      "expectedText": "I was born on a general thing. Born in a general thing, a general thing.",
       "expectedLegend": [],
       "expectedReasons": [
         "lowConfidence"
@@ -1600,6 +1600,75 @@
       ],
       "expectedReasons": [],
       "gatePasses": false
+    },
+    {
+      "name": "signature the model missed",
+      "dial": "balanced",
+      "text": "The heater is broken and I need this fixed. - Maya Chen",
+      "vault": [],
+      "modelItems": [],
+      "expectedText": "The heater is broken and I need this fixed. - [[PERSON_1]]",
+      "expectedLegend": [
+        [
+          "PERSON_1",
+          "a person mentioned in the message"
+        ]
+      ],
+      "expectedReasons": [
+        "lowConfidence"
+      ],
+      "gatePasses": true
+    },
+    {
+      "name": "sign-off on its own line",
+      "dial": "balanced",
+      "text": "Please send someone this week.\nThanks,\nDaniel Okafor",
+      "vault": [],
+      "modelItems": [],
+      "expectedText": "Please send someone this week.\nThanks,\n[[PERSON_1]]",
+      "expectedLegend": [
+        [
+          "PERSON_1",
+          "a person mentioned in the message"
+        ]
+      ],
+      "expectedReasons": [
+        "lowConfidence"
+      ],
+      "gatePasses": true
+    },
+    {
+      "name": "thanks team is not a signature",
+      "dial": "balanced",
+      "text": "See you Tuesday. Thanks, Team",
+      "vault": [],
+      "modelItems": [],
+      "expectedText": "See you Tuesday. Thanks, Team",
+      "expectedLegend": [],
+      "expectedReasons": [],
+      "gatePasses": true
+    },
+    {
+      "name": "no doubled article, place uses a fixed phrase",
+      "dial": "balanced",
+      "text": "I work nights at the Jewel-Osco on Southport.",
+      "vault": [],
+      "modelItems": [
+        {
+          "text": "Jewel-Osco",
+          "type": "ORG",
+          "confidence": "high"
+        },
+        {
+          "text": "Southport",
+          "type": "LOCATION",
+          "confidence": "high"
+        }
+      ],
+      "expectedText": "I work nights at the general thing on a certain place.",
+      "expectedLegend": [],
+      "expectedReasons": [],
+      "gatePasses": true
     },
     {
       "name": "ordinary text is left alone",

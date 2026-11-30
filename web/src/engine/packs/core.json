@@ -428,6 +428,14 @@
       "subtype": "reference",
       "confidence": "high",
       "regex": "\\b[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\\b"
+    },
+    {
+      "id": "signature",
+      "category": "person",
+      "subtype": "signature",
+      "confidence": "medium",
+      "group": 1,
+      "regex": "(?:(?:^|\\n)[ \\t]*|[.!?,] )(?:[-–—]{1,2}|Thanks,?|Thank you,?|Regards,?|Best regards,?|Best,?|Sincerely,?|Cheers,?|Yours,?|Love,?)[ \\t]*\\n?[ \\t]*((?!(?:Team|All|Everyone|Regards|Thanks|Best|You|Me|Management|Admin|Support)\\b)\\p{Lu}\\p{Ll}+(?: \\p{Lu}\\p{Ll}+){0,2})\\s*$"
     }
   ]
 }

@@ -111,7 +111,7 @@ export function relativeDescription(date: Date, today: Date): string {
 export function ladderDefault(e: Entity, level: number, today: Date = new Date()): string {
   switch (e.category) {
     case "org": return "an organisation";
-    case "location": return level >= 3 ? "a place" : "a city";
+    case "location": return level >= 3 ? "a place" : "a certain place";
     case "health": return level >= 3 ? "a health matter" : "a medical condition";
     case "quasi": return "a specific detail";
     case "date": {
