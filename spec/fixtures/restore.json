@@ -81,7 +81,7 @@
         {
           "name": "variants",
           "output": "[Person_1] and PERSON_1 and [[ PERSON_1 ]]",
-          "expected": "Raj Patel and Raj and Raj"
+          "expected": "Raj Patel and PERSON_1 and Raj"
         },
         {
           "name": "no placeholders",

@@ -1,3 +1,4 @@
+import rolesPack from "./packs/roles.json";
 import { contains, fold } from "./foldedSearch";
 import { ladderDefault, validateRewrite } from "./generaliser";
 import type { MergeResult } from "./merger";
@@ -33,6 +34,22 @@ export interface SealDraft {
   /** Folded values the user explicitly chose to keep (gate check G3 allows these). */
   keptValues: ReadonlySet<string>;
 }
+
+const ROLE_WORDS = new Set<string>((rolesPack as { words: string[] }).words);
+
+/** Every word (apostrophe-s removed, lower-cased) is a listed role word. */
+export function isRoleVocabulary(hint: string): boolean {
+  const words = hint.toLowerCase().split(/\s+/u).filter((w) => w.length > 0);
+  return words.length > 0 && words.every((w) => ROLE_WORDS.has(w) || ROLE_WORDS.has(w.replace(/['’]s$/u, "")));
+}
+
+/** Fixed legend lines by pattern subtype (FX-07), so the cloud can tell an email from a phone number. */
+const BY_SUBTYPE: Record<string, string> = {
+  email: "an email address", phone: "a phone number", url: "a web link", handle: "a username or handle",
+  card: "a card number", iban: "a bank account number", account: "a bank account number", national_id: "an ID number", ssn: "an ID number",
+  passport: "a passport number", plate: "a vehicle registration", reference: "a reference number", postcode: "a postal code",
+  address: "an address", unit: "a flat or unit number", dob: "a date of birth",
+};
 
 const GENERIC: Record<PrivacyCategory, string> = {
   person: "a person mentioned in the message",
@@ -149,12 +166,17 @@ export class Sealer {
       const hint = rewriteRole(e.roleHint);
       if (this.passesMiniGate(hint, map)) return hint;
     }
-    return GENERIC[e.category];
+    return (e.subtype ? BY_SUBTYPE[e.subtype] : undefined) ?? GENERIC[e.category];
   }
 
-  /** A role hint is only used if it names nobody and matches no pattern. */
+  /**
+   * A role hint is only used if every word is in the shared role vocabulary (`packs/roles.json`, FX-07) — so no
+   * free text from the model or a Vault entry ("oncologist at Tata Memorial Mumbai") reaches the cloud — and, as
+   * before, it names nobody and matches no pattern.
+   */
   passesMiniGate(hint: string, map: EntityMap): boolean {
-    if (hint.length === 0 || hint.split(/\s+/u).length > 12 || hint.includes("[[")) return false;
+    if (hint.length === 0 || hint.split(/\s+/u).length > 6 || hint.includes("[[")) return false;
+    if (!isRoleVocabulary(hint)) return false;
     for (const e of map.sorted()) {
       for (const form of e.surfaceForms) if (form.length >= 2 && contains(form, hint)) return false;
     }

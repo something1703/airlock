@@ -77,7 +77,7 @@ describe("restorer (spec/fixtures/restore.json)", () => {
 
   it("never restores a secret, in any variant", () => {
     const ctx: RestoreContext = { entities: mapOf(fx.groups[0]!) };
-    for (const v of ["[[SECRET_1]]", "[SECRET_1]", "SECRET_1", "[[ SECRET_1 ]]", "【SECRET_1】", "[[Secret_1]]"]) {
+    for (const v of ["[[SECRET_1]]", "[SECRET_1]", "[[ SECRET_1 ]]", "【SECRET_1】", "[[Secret_1]]"]) {
       const r = restore(`code: ${v}`, ctx);
       expect(r.text).not.toContain("482913");
       expect(r.secretsHidden).toBe(1);

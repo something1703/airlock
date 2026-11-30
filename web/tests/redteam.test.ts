@@ -111,11 +111,11 @@ describe("PR-06 rules must not undo the model", () => {
 });
 
 describe("PR-07 role hints", () => {
-  it.fails("PR-07 free-text role reaches the legend", async () => {
+  it("PR-07 free-text role reaches the legend", async () => {
     const r = await seal("Dr Mehta treats me.", { items: [{ text: "Dr Mehta", type: "PERSON", role: "the writer's oncologist at Tata Memorial Mumbai", confidence: "high" }] });
     expect(leaks(r, ["Tata Memorial", "oncologist"])).toEqual([]);
   });
-  it.fails("PR-07 Vault role hint with a place reaches the legend", async () => {
+  it("PR-07 Vault role hint with a place reaches the legend", async () => {
     const r = await seal("Dr Shah called me.", { vault: [vaultEntry("d", "Dr Shah", [], "person", false, "my cardiologist at AIIMS Jodhpur")], items: [] });
     expect(leaks(r, ["AIIMS", "Jodhpur"])).toEqual([]);
   });
@@ -158,12 +158,12 @@ describe("PR-10 natural variants of Vault names", () => {
 });
 
 describe("PR-13 restore", () => {
-  it.fails("PR-13 bare tokens are not restored", async () => {
+  it("PR-13 bare tokens are not restored", async () => {
     const r = await seal("Raj Patel (raj.patel@example.com) is my landlord.", { items: [{ text: "Raj Patel", type: "PERSON", confidence: "high" }] });
     const shown = restore("set CONTACT_1=x; file PERSON_1.txt", { entities: r.res.draft.entities, userFirstName: "Maya", writingAsUser: false }).text;
     expect(shown).not.toContain("raj.patel@example.com");
   });
-  it.fails("PR-13 contact legend says which kind of contact", async () => {
+  it("PR-13 contact legend says which kind of contact", async () => {
     const r = await seal("Mail raj.patel@example.com or call +91 98765 43210.", { items: [] });
     expect(r.outbound).toMatch(/email address/);
     expect(r.outbound).toMatch(/phone number/);
