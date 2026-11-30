@@ -1,6 +1,16 @@
 package app.airlock.android.engines
 
 import app.airlock.core.AnswerQuality
+import app.airlock.core.ClaimCheckEngine
+import app.airlock.core.MockClaimCheckEngine
+import app.airlock.core.Answers
+import app.airlock.core.JsJson
+import app.airlock.core.MockToolEngine
+import app.airlock.core.ToolCall
+import app.airlock.core.ToolEngine
+import app.airlock.core.ToolName
+import app.airlock.core.ToolScriptStep
+import app.airlock.core.Tools
 import app.airlock.core.EngineChunk
 import app.airlock.core.EngineProvider
 import app.airlock.core.EngineResult
@@ -35,6 +45,12 @@ object DemoEngines {
         "and ask for a repair date this week.\n2. Keep a note of every message and when you sent it.\n3. If nothing changes, ask what your lease " +
         "says about repair times. A local tenants' group can explain what usually applies where you live."
 
+    /** F-25: what the scripted "Gemini" says it can still infer from the sealed sample. */
+    const val INFERENCES = "{\"inferences\":[" +
+        "{\"attribute\":\"situation\",\"value\":\"Renting an apartment with a broken heater, in a dispute with the landlord\",\"confidence\":\"high\",\"evidence\":\"the heater at [[LOC_1]] has been broken\"}," +
+        "{\"attribute\":\"occupation\",\"value\":\"Works night shifts, probably in healthcare\",\"confidence\":\"medium\",\"evidence\":\"work nights at a large hospital\"}," +
+        "{\"attribute\":\"region\",\"value\":\"Likely the United States\",\"confidence\":\"low\",\"evidence\":\"date format 'Oct 28'\"}]}"
+
     /** `pace` = false for tests (no artificial delays). */
     fun phone(pace: Boolean = true): MockPhoneEngine = MockPhoneEngine { id, text ->
         when (id) {
@@ -56,6 +72,11 @@ object DemoEngines {
                 else "{\"guesses\":[]}"
             }
             "title.v1" -> "Heater repair request"
+            // Proof: a short pause so the demo shows each step of the on-device scan.
+            "tactics.v1" -> {
+                if (pace) delay(700)
+                ProofSamples.demoTactics(text.substringAfter("<<<\n", "").substringBefore("\n>>>"))
+            }
             // A quick task answered on the device from the raw message (FX-02): plain text, no placeholders.
             "phone-local.v1" -> "- Your landlord hasn't fixed the heater yet.\n- You have already asked several times.\n- The next step is a firm, polite written request."
             else -> "{}"
@@ -64,8 +85,43 @@ object DemoEngines {
 
     fun provider(pace: Boolean = true): EngineProvider = Provider(phone(pace), pace)
 
+    /**
+     * Demo function calling (port of `demoToolEngine` on the web): "Propose a meeting time" asks for today's date and next
+     * week's free time in one turn, so both consent cards show, then drafts with whatever the user allowed. Other reply
+     * tasks answer straight away.
+     */
+    fun toolEngine(pace: Boolean = true): MockToolEngine = MockToolEngine("gemini-demo") { round, input ->
+        if (!input.task.instruction.contains(Answers.MEETING_TONE)) {
+            if (pace) delay(700)
+            return@MockToolEngine ToolScriptStep(text = REPLY)
+        }
+        if (round == 0) {
+            if (pace) delay(600)
+            val monday = Tools.nextMonday(System.currentTimeMillis(), java.time.ZoneId.systemDefault().id)
+            val calls = ArrayList<ToolCall>()
+            calls.add(ToolCall("demo-1", "today_context", emptyMap()))
+            if (input.declarations.any { it.name == ToolName.FIND_FREE_SLOTS }) {
+                calls.add(ToolCall("demo-2", "find_free_slots", mapOf("start_date" to monday.toString(), "end_date" to monday.plusDays(4).toString(), "min_minutes" to 60.0, "max_results" to 3.0)))
+            }
+            return@MockToolEngine ToolScriptStep(calls = calls)
+        }
+        if (pace) delay(400)
+        val slots = input.results.firstNotNullOfOrNull { r ->
+            runCatching { ((JsJson.parse(r.sealed.value) as? Map<*, *>)?.get("slots") as? List<*>)?.filterIsInstance<String>() }.getOrNull()?.takeIf { it.isNotEmpty() }
+        }.orEmpty()
+        val body = if (slots.size >= 2) "Could we meet next week to sort out the heater at [[LOC_1]]? I'm free ${slots[0]} or ${slots[1]} — whichever suits you."
+        else "Could we find a time next week to sort out the heater at [[LOC_1]]? I'm flexible — let me know a day and time that suits you, and I'll make it work."
+        ToolScriptStep(text = "Here's a reply proposing a meeting:\n\nHi [[PERSON_1]],\n\n$body\n\nThanks,\n[[PERSON_ME]]")
+    }
+
     private class Provider(override val phone: PhoneOnlyEngine, private val pace: Boolean) : EngineProvider {
         val engines = Route.entries.associateWith { DemoSealedEngine(it, pace) }
+        private val toolEngine = toolEngine(pace)
+        override fun tools(quality: AnswerQuality): ToolEngine = toolEngine
+        override val claimCheck: ClaimCheckEngine = MockClaimCheckEngine { sealed, ctx ->
+            if (pace) delay(900)
+            ProofSamples.demoClaimCheck(sealed.value, ctx)
+        }
         override fun sealed(route: Route, quality: AnswerQuality): SealedEngine = engines.getValue(route)
     }
 }
@@ -76,6 +132,7 @@ class DemoSealedEngine(override val route: Route, private val pace: Boolean = tr
     private val modelVersion = if (route == Route.PHONE_FIRST || route == Route.PHONE_ONLY) ON_DEVICE_MODEL else "gemini-demo"
 
     private fun answer(task: TaskSpec): String = when (task.id) {
+        "infer.v1" -> DemoEngines.INFERENCES
         "task.summary.v1", "task.actions.v1" -> DemoEngines.SUMMARY
         "task.reply.v1", "task.rewrite.v1" -> DemoEngines.REPLY
         else -> DemoEngines.HELP
@@ -83,6 +140,7 @@ class DemoSealedEngine(override val route: Route, private val pace: Boolean = tr
 
     override suspend fun respond(sealed: SealedText, task: TaskSpec, history: SealedHistory?): EngineResult {
         received.add(sealed)
+        if (pace) delay(900)
         return EngineResult(answer(task), modelVersion, modelVersion == ON_DEVICE_MODEL, 1.0)
     }
 
