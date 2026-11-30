@@ -90,3 +90,4 @@ Xcode 27.2 + iOS 27.2 Simulator, Temurin 21 + Android command-line tools, Fireba
 | H-19 | Voice-over, YouTube upload (public, ≤ 3:00, English captions) | 29 Nov | ☐ |
 | H-20 | A team contact email for judges (debug-token registration offer) | Before submission | ☐ |
 | H-21 | Keep `airlock-hybrid-dev-f1bb0` live until **16 Dec** | Through judging | ☐ |
+| H-22 | One **real on-device run** of the Mac/iPhone app (Apple Intelligence on, `Airlock (Dev)` with a real `GoogleService-Info.plist`): Proof, "Propose a meeting time" with the real calendar prompt and a Firestore backup check (FX-10). Screenshots must show a real route badge, not "Demo" | Before submission | ☐ |

@@ -108,12 +108,12 @@ public actor AnswerService {
                 modelVersion = done.result.modelVersion
                 restorer.update(cumulative: modelText)
             } else {
-              for try await chunk in engines.sealed(route: route, quality: quality).stream(sealed, task: spec, history: history) {
-                modelText = chunk.cumulativeText
-                if let v = chunk.modelVersion, !v.isEmpty { modelVersion = v }
-                restorer.update(cumulative: modelText)
-                emit(.partial(text: restorer.text, segments: restorer.segments))
-              }
+                for try await chunk in engines.sealed(route: route, quality: quality).stream(sealed, task: spec, history: history) {
+                    modelText = chunk.cumulativeText
+                    if let v = chunk.modelVersion, !v.isEmpty { modelVersion = v }
+                    restorer.update(cumulative: modelText)
+                    emit(.partial(text: restorer.text, segments: restorer.segments))
+                }
             }
         } catch let error as EngineError where error == .armorBlocked {
             await ledger.append(
