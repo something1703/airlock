@@ -186,6 +186,7 @@
     <string name="reason_phone_unavailable">The on-device model isn\'t available, so Airlock used strict rules. Please check everything.</string>
     <string name="reason_llm_failed">The on-device model couldn\'t read part of this. Rules were used there — please check it.</string>
     <string name="reason_refused">The on-device model declined to read part of this. Rules were used there — please check it.</string>
+    <string name="reason_model_unclear">The on-device model mentioned something we couldn\'t find in your text. Please read it through.</string>
     <string name="reason_low_confidence">Some details might be private (amber dot). Decide whether to protect them.</string>
     <string name="reason_ambiguous">Some words could be a name or an ordinary word. Please check.</string>
     <string name="reason_secrets">This contains a code or password. It has been removed — never share these.</string>

@@ -20,7 +20,7 @@ object Merger {
         var span: TextSpan,
         var text: String,
         val category: PrivacyCategory,
-        val subtype: String?,
+        var subtype: String?,
         val detector: DetectorId,
         var confidence: Confidence,
         val roleHint: String?,
@@ -91,9 +91,20 @@ object Merger {
                 }
             }
             val same = overlapping.firstOrNull { kept[it].category == c.category }
-            if (same != null) kept[same].extraForms.add(c.text)
+            if (same != null) {
+                val k = kept[same]
+                k.extraForms.add(c.text)
+                // The stricter finding wins on the same span (FX-05): a pattern's plain "date" must not undo a model's "dob".
+                if (k.span == c.span && stricter(c.subtype, k.subtype)) k.subtype = c.subtype
+            }
         }
         return kept.sortedWith { a, b -> a.span.compareTo(b.span) }
+    }
+
+    /** `dob` over `date`, an address-like subtype over `place`. */
+    private fun stricter(candidate: String?, kept: String?): Boolean {
+        if (candidate == "dob" && kept != "dob") return true
+        return candidate == "address" && (kept == "place" || kept == null)
     }
 
     private fun stripPossessive(s: String): String {
@@ -190,6 +201,22 @@ object Merger {
         return clusters
     }
 
+    /**
+     * A follow-up that mentions only part of a name the thread already knows ("what do i tell rajesh now?") is that
+     * entity — when exactly one known entity of the category carries every word of the mention (FX-03).
+     */
+    private fun partOfExisting(c: Cluster, map: EntityMap): Entity? {
+        if (c.category !in NAME_CATEGORIES && c.category != PrivacyCategory.LOCATION) return null
+        if (!c.vaultEntryId.isNullOrEmpty() || c.tokens.isEmpty()) return null
+        val hits = map.sorted().filter { e ->
+            if (e.category != c.category) return@filter false
+            val words = HashSet<String>()
+            for (f in e.surfaceForms) words.addAll(tokensOf(key(f, e.category)))
+            words.containsAll(c.tokens)
+        }
+        return if (hits.size == 1) hits[0] else null
+    }
+
     private fun assignIds(clusters: List<Cluster>, existing: EntityMap, vault: List<VaultEntry>): MergeResult {
         val map = existing.clone()
         val mentions = ArrayList<Mention>()
@@ -232,7 +259,7 @@ object Merger {
             val reuse = map.sorted().firstOrNull { e ->
                 e.category == c.category &&
                     ((e.vaultEntryId != null && e.vaultEntryId == c.vaultEntryId) || e.surfaceForms.any { key(it, c.category) in foldedForms })
-            }
+            } ?: partOfExisting(c, map)
             val id: PlaceholderId
             if (reuse != null) {
                 id = reuse.id

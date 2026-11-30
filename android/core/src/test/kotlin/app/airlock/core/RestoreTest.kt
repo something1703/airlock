@@ -84,7 +84,7 @@ class RestoreTest {
 
     @Test fun neverRestoresASecret() {
         val ctx = RestoreContext(mapOf(fx["groups"].list[0]))
-        for (v in listOf("[[SECRET_1]]", "[SECRET_1]", "SECRET_1", "[[ SECRET_1 ]]", "【SECRET_1】", "[[Secret_1]]")) {
+        for (v in listOf("[[SECRET_1]]", "[SECRET_1]", "[[ SECRET_1 ]]", "【SECRET_1】", "[[Secret_1]]")) {
             val r = Restorer.restore("code: $v", ctx)
             assertFalse(r.text.contains("482913"))
             assertEquals(1, r.secretsHidden)

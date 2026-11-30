@@ -44,7 +44,9 @@ object FoldedSearch {
         while (i < nfkd.length) {
             val cp = nfkd.codePointAt(i)
             val n = Character.charCount(cp)
-            if (!Js.isM(cp)) sb.append(nfkd, i, minOf(nfkd.length, i + n))
+            // Accents (script "Inherited": combining diacritics, Arabic harakat) are dropped. Marks that belong to a script —
+            // the vowel signs, viramas and nuktas of Devanagari, Bengali, Tamil and other Indic scripts — are letters and stay (FX-04).
+            if (!(Js.isM(cp) && Js.isInherited(cp))) sb.append(nfkd, i, minOf(nfkd.length, i + n))
             i += n
         }
         val stripped = sb.toString()

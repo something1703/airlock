@@ -26,6 +26,8 @@ sealed interface ReviewReason {
     data class PhoneUnavailable(val availability: PhoneAvailability) : ReviewReason
     data class LlmFailed(val chunks: List<Int>) : ReviewReason
     data class Refused(val chunks: List<Int>) : ReviewReason
+    /** The model named people, organisations or places that could not be found in the text (FX-05). */
+    data class ModelUnclear(val count: Int) : ReviewReason
     data object LowConfidence : ReviewReason
     data object Ambiguous : ReviewReason
     data object SecretsFound : ReviewReason
@@ -104,12 +106,14 @@ class SealPipeline(
         val candidates = ArrayList<Candidate>()
         candidates.addAll(VaultMatcher(vault).detect(text))
         candidates.addAll(patterns.detect(text))
+        candidates.addAll(Mentions.expandValueMentions(text, candidates.toList()))
         val tRules = now()
         timings = timings.copy(rulesMs = tRules - t0)
         progress(SealProgress.RulesReady(RulesPreview.of(text, candidates)))
         val report = LLMDetector(meter, prompts, settings.chunkTokens, settings.detectPromptId, candidates.toList()).detect(text) { section, of -> progress(SealProgress.Detecting(section, of)) }
         timings = timings.copy(detectMs = now() - tRules, detectCalls = meter.calls("detect"), repairCalls = meter.calls("detect-repair"))
         candidates.addAll(report.candidates)
+        candidates.addAll(Mentions.expandNameMentions(text, candidates.toList(), existing))
 
         val m = Merger.merge(candidates, text, existing, vault)
         val policy = PolicyEngine(settings.dial, settings.policy)
@@ -281,6 +285,7 @@ class SealPipeline(
             r.detection.unavailable?.let { reasons.add(ReviewReason.PhoneUnavailable(it)) }
             if (r.detection.failedChunks.isNotEmpty()) reasons.add(ReviewReason.LlmFailed(r.detection.failedChunks))
             if (r.detection.refusedChunks.isNotEmpty()) reasons.add(ReviewReason.Refused(r.detection.refusedChunks))
+            if (r.detection.unclear > 0) reasons.add(ReviewReason.ModelUnclear(r.detection.unclear))
             val present = r.merge.mentions.mapTo(LinkedHashSet()) { it.entityId }
             val lowConfidenceSealed = present.any { id ->
                 val e = r.draft.entities[id]
