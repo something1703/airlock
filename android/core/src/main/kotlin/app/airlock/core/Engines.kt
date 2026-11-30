@@ -80,4 +80,7 @@ interface SealedEngine {
 interface EngineProvider {
     val phone: PhoneOnlyEngine
     fun sealed(route: Route, quality: AnswerQuality): SealedEngine
+
+    /** Search-grounded claim check (Proof mode). Null when there is no cloud. */
+    val claimCheck: ClaimCheckEngine? get() = null
 }

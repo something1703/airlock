@@ -55,10 +55,24 @@ class MockSealedEngine(
     }
 }
 
+/** Scriptable search-grounded claim check; records each sealed claim and context it receives. */
+class MockClaimCheckEngine(private val handler: suspend (sealed: SealedText, context: ClaimContext) -> GroundedResult) : ClaimCheckEngine {
+    /** One recorded call. */
+    data class Call(val sealed: SealedText, val context: ClaimContext)
+
+    val received: MutableList<Call> = Collections.synchronizedList(ArrayList())
+
+    override suspend fun check(sealedClaim: SealedText, context: ClaimContext): GroundedResult {
+        received.add(Call(sealedClaim, context))
+        return handler(sealedClaim, context)
+    }
+}
+
 /** Engine provider over mocks; routes without a scripted engine get a canned reply. */
 class MockEngines(
     override val phone: PhoneOnlyEngine = MockPhoneEngine.answering("{\"items\":[]}"),
     private val sealedEngines: Map<Route, SealedEngine> = emptyMap(),
+    override val claimCheck: ClaimCheckEngine? = null,
 ) : EngineProvider {
     override fun sealed(route: Route, quality: AnswerQuality): SealedEngine =
         sealedEngines[route] ?: MockSealedEngine(route) { _, _ -> "Here's a reply for [[PERSON_1]]." }
