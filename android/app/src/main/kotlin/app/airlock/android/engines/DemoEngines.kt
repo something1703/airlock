@@ -35,6 +35,12 @@ object DemoEngines {
         "and ask for a repair date this week.\n2. Keep a note of every message and when you sent it.\n3. If nothing changes, ask what your lease " +
         "says about repair times. A local tenants' group can explain what usually applies where you live."
 
+    /** F-25: what the scripted "Gemini" says it can still infer from the sealed sample. */
+    const val INFERENCES = "{\"inferences\":[" +
+        "{\"attribute\":\"situation\",\"value\":\"Renting an apartment with a broken heater, in a dispute with the landlord\",\"confidence\":\"high\",\"evidence\":\"the heater at [[LOC_1]] has been broken\"}," +
+        "{\"attribute\":\"occupation\",\"value\":\"Works night shifts, probably in healthcare\",\"confidence\":\"medium\",\"evidence\":\"work nights at a large hospital\"}," +
+        "{\"attribute\":\"region\",\"value\":\"Likely the United States\",\"confidence\":\"low\",\"evidence\":\"date format 'Oct 28'\"}]}"
+
     /** `pace` = false for tests (no artificial delays). */
     fun phone(pace: Boolean = true): MockPhoneEngine = MockPhoneEngine { id, text ->
         when (id) {
@@ -76,6 +82,7 @@ class DemoSealedEngine(override val route: Route, private val pace: Boolean = tr
     private val modelVersion = if (route == Route.PHONE_FIRST || route == Route.PHONE_ONLY) ON_DEVICE_MODEL else "gemini-demo"
 
     private fun answer(task: TaskSpec): String = when (task.id) {
+        "infer.v1" -> DemoEngines.INFERENCES
         "task.summary.v1", "task.actions.v1" -> DemoEngines.SUMMARY
         "task.reply.v1", "task.rewrite.v1" -> DemoEngines.REPLY
         else -> DemoEngines.HELP
@@ -83,6 +90,7 @@ class DemoSealedEngine(override val route: Route, private val pace: Boolean = tr
 
     override suspend fun respond(sealed: SealedText, task: TaskSpec, history: SealedHistory?): EngineResult {
         received.add(sealed)
+        if (pace) delay(900)
         return EngineResult(answer(task), modelVersion, modelVersion == ON_DEVICE_MODEL, 1.0)
     }
 

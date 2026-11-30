@@ -108,6 +108,7 @@ The iOS/macOS app (`App/`) never calls Firebase AI Logic directly: `App/Services
 | Model status, download, warm-up | — | `onDeviceExtension.checkStatus()`, `download()`, `warmUp()` | `FirebaseEngines` |
 | Quick tasks / deep answers on sealed text | `PREFER_ON_DEVICE` / `PREFER_IN_CLOUD` / `ONLY_IN_CLOUD`, model fallback chain | `generateContentStream` with first-chunk guard, unary last resort | `HybridEngines`, `FirebaseModelCaller` |
 | Which side answered | — | `GenerateContentResponse.inferenceSource` | `FirebaseModelCaller` |
+| What could Gemini still guess? (F-25): `infer.v1` on the same SealedText that already left, with a receipt | `ONLY_IN_CLOUD` | `generateContent` via the sealed engine (route `cloudOnly`) | `android/core/.../Infer.kt`, called from `session/AirlockSession.kt` (`inferGuesses`) |
 
 **Other Firebase services** (not AI calls, listed for completeness): Remote Config (`web/src/ai/remoteConfig.ts`), App Check (reCAPTCHA v3 on web, App Attest / Play Integrity on Apple / Android), anonymous Auth, Firestore sealed-history backup (`web/src/ai/sync.ts`, rules in `firebase/firestore.rules`), Hosting, and Cloud Functions in `functions/` (`aggregateStats`, `scanSealed` — Sensitive Data Protection on already-sealed text — and `deleteUserData`).
 

@@ -75,7 +75,11 @@ data class StoredTurn(
 )
 
 @Serializable
-data class ThreadRecord(val v: Int = 1, val id: String, val title: String, val task: TaskDto, val createdAt: Long, val updatedAt: Long, val turns: List<StoredTurn>)
+data class ThreadRecord(
+    val v: Int = 1, val id: String, val title: String, val task: TaskDto, val createdAt: Long, val updatedAt: Long, val turns: List<StoredTurn>,
+    /** "scrub": the sealed text was copied for use elsewhere (F-27); answers are pasted back. */
+    val mode: String? = null,
+)
 
 @Serializable
 data class CaptureRecord(val id: String, val createdAt: Long, val threadId: String?, val source: String, val text: String)

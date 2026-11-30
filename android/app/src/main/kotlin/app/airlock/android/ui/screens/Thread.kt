@@ -1,11 +1,5 @@
 package app.airlock.android.ui.screens
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
-import android.content.Context
-import android.os.Build
-import android.os.PersistableBundle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -140,12 +134,18 @@ fun ThreadScreen(session: AirlockSession, s: State, scroll: ScrollState) {
                 },
             )
         }
+        if (thread.scrub) Banner(Tone.OK, stringResource(R.string.scrub_title), body = stringResource(R.string.scrub_body))
         thread.turns.forEach { t ->
             when (t) {
                 is Turn.User -> UserBubble(t, thread, labels)
                 is Turn.Assistant -> AssistantBubble(t, labels)
             }
         }
+        if (thread.scrub) {
+            PasteBack(session, thread)
+            return@Column
+        }
+        if (session.canInferGuesses(thread)) GuessCard(session, thread, s.guesses[thread.id], labels)
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.raised).border(1.dp, c.stroke, RoundedCornerShape(20.dp)).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -191,7 +191,8 @@ private fun UserBubble(turn: Turn.User, thread: Thread, labels: Labels) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(if (showRaw) AirlockIcons.Eye else AirlockIcons.Shield, null, Modifier.size(14.dp), tint = if (showRaw) c.review else c.seal)
-            Small(stringResource(if (showRaw) R.string.bubble_raw_label else R.string.bubble_sealed_label), Modifier.weight(1f))
+            // A scrub conversation was never sent anywhere by Airlock, so it must not say "What Gemini saw".
+            Small(stringResource(if (showRaw) R.string.bubble_raw_label else if (thread.scrub) R.string.bubble_scrub_label else R.string.bubble_sealed_label), Modifier.weight(1f))
             AirButton(stringResource(if (showRaw) R.string.bubble_show_sealed else R.string.bubble_show_raw), { showRaw = !showRaw }, kind = ButtonKind.GHOST, compact = true)
         }
         AnimatedContent(showRaw, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) }, label = "bubble") { raw ->
@@ -212,7 +213,7 @@ private fun AssistantBubble(turn: Turn.Assistant, labels: Labels) {
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        RouteBadge(o, streaming, turn.status == Turn.Status.ERROR)
+        if (turn.pasted != null) PastedBadge() else RouteBadge(o, streaming, turn.status == Turn.Status.ERROR)
         when {
             turn.status == Turn.Status.ERROR -> Banner(Tone.RISK, errorText(turn.error))
             turn.segments.isNotEmpty() -> Column {
@@ -222,6 +223,7 @@ private fun AssistantBubble(turn: Turn.Assistant, labels: Labels) {
             else -> TypingDots(stringResource(R.string.typing_a11y))
         }
         if (o != null) ReceiptLine(o, turn.text)
+        if (turn.pasted != null) CopyAnswer(turn.text)
         // Every cloud answer ends with the quiet line (docs/06 §9: Airlock explains and helps prepare; it doesn't advise).
         if (o?.receipt != null) Small(stringResource(R.string.advice_note))
     }
@@ -291,7 +293,7 @@ private fun ReceiptLine(o: AnswerOutcome, restoredText: String) {
         AirButton(
             stringResource(if (copied) R.string.copied else R.string.copy),
             {
-                copyRestored(ctx, restoredText)
+                copyToClipboard(ctx, restoredText, sensitive = true)
                 copied = true
             },
             kind = ButtonKind.GHOST, icon = if (copied) AirlockIcons.Check else null, compact = true, contentDescription = stringResource(R.string.copy_a11y),
@@ -299,10 +301,23 @@ private fun ReceiptLine(o: AnswerOutcome, restoredText: String) {
     }
 }
 
-/** Copies the restored answer, flagged sensitive so Android doesn't preview it in the clipboard overlay (API 33+). */
-private fun copyRestored(ctx: Context, text: String) {
-    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    val clip = ClipData.newPlainText("Airlock", text)
-    if (Build.VERSION.SDK_INT >= 33) clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-    cm.setPrimaryClip(clip)
+/** Copy button for a restored answer that has no receipt line (a pasted answer). The text holds real names: flagged sensitive. */
+@Composable
+private fun CopyAnswer(restoredText: String) {
+    val ctx = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            kotlinx.coroutines.delay(1600)
+            copied = false
+        }
+    }
+    AirButton(
+        stringResource(if (copied) R.string.copied else R.string.copy),
+        {
+            copyToClipboard(ctx, restoredText, sensitive = true)
+            copied = true
+        },
+        kind = ButtonKind.GHOST, icon = if (copied) AirlockIcons.Check else null, compact = true, contentDescription = stringResource(R.string.copy_a11y),
+    )
 }

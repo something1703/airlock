@@ -308,6 +308,34 @@
     <string name="copy">Copy</string>
     <string name="copied">Copied</string>
     <string name="copy_a11y">Copy the answer</string>
+    <string name="try_again">Try again</string>
+
+    <!-- What could Gemini still guess (F-25) -->
+    <string name="guess_title">What could Gemini still guess?</string>
+    <string name="guess_body">Sealing hides who you are, not what happened. Ask Gemini what it can infer from the exact sealed text it already saw. Nothing new is sent, and you get a receipt.</string>
+    <string name="guess_ask">Ask Gemini what it can infer</string>
+    <string name="guess_asking">Asking Gemini with the same sealed text…</string>
+    <string name="guess_unreadable">Gemini\'s reply couldn\'t be read as a list.</string>
+    <string name="guess_nothing">Gemini couldn\'t infer anything specific about you from the sealed text.</string>
+    <string name="guess_conf_high">high confidence</string>
+    <string name="guess_conf_medium">medium confidence</string>
+    <string name="guess_conf_low">low confidence</string>
+    <string name="guess_because">because of “%1$s”</string>
+    <string name="guess_footer">Too much? Next time, protect more on Review or use a stricter dial, and the details that give these away will be sealed too. Receipt %1$s is in the Ledger.</string>
+
+    <!-- Scrub & copy (F-27) -->
+    <string name="copy_sealed">Copy sealed version</string>
+    <string name="copy_sealed_a11y">Copy sealed version. Copies the sealed text to use with any other AI or person. Airlock sends nothing.</string>
+    <string name="bubble_scrub_label">The sealed text you copied</string>
+    <string name="scrub_title">Sealed version copied</string>
+    <string name="scrub_body">Airlock didn\'t send anything. The text you copied has your private details replaced, and the real ones stay here.</string>
+    <string name="paste_title">Paste the answer you got back</string>
+    <string name="paste_body">Use the sealed text with any AI or person. Paste their reply here and Airlock puts the real details back, on this phone only.</string>
+    <string name="paste_hint">e.g. Dear [[PERSON_1]], thanks for letting me know about [[LOC_1]]…</string>
+    <string name="paste_a11y">Answer to restore</string>
+    <string name="paste_restore">Restore real details</string>
+    <string name="badge_pasted">Pasted answer · restored on this phone</string>
+
     <string name="followup_hint">Ask a follow-up — it gets sealed too</string>
     <string name="followup_a11y">Follow-up question</string>
     <string name="followup_send">Continue</string>

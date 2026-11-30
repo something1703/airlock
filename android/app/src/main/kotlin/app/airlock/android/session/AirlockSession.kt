@@ -28,6 +28,9 @@ import app.airlock.core.EngineErrorCode
 import app.airlock.core.EntityMap
 import app.airlock.core.GateBlocked
 import app.airlock.core.GateHit
+import app.airlock.core.Infer
+import app.airlock.core.InferResult
+import app.airlock.core.Inference
 import app.airlock.core.LedgerStats
 import app.airlock.core.PhoneAvailability
 import app.airlock.core.PhonePrompt
@@ -87,12 +90,18 @@ sealed interface Turn {
         val error: EngineErrorCode?,
         /** FX-02: written by the on-device model from the raw message, so it may hold real names; never sent or backed up. */
         val local: Boolean = false,
+        /** F-27: the text the user pasted (placeholders) before it was restored on this device. Null for model answers. */
+        val pasted: String? = null,
     ) : Turn
 
     enum class Status { STREAMING, DONE, ERROR }
 }
 
-data class Thread(val id: String, val title: String, val task: TaskKind, val entities: EntityMap, val turns: List<Turn>, val createdAt: Long) {
+data class Thread(
+    val id: String, val title: String, val task: TaskKind, val entities: EntityMap, val turns: List<Turn>, val createdAt: Long,
+    /** F-27: the user copied the sealed text to use elsewhere; answers are pasted back and restored here. Nothing was sent. */
+    val scrub: Boolean = false,
+) {
     val busy: Boolean get() = turns.any { it is Turn.Assistant && it.status == Turn.Status.STREAMING }
 }
 
@@ -120,6 +129,14 @@ data class Review(
     val needsAck: Boolean get() = rulesOnly && !acknowledged
 }
 
+/** F-25: "What could Gemini still guess?" for one conversation (memory only). */
+sealed interface GuessState {
+    data object Asking : GuessState
+    data class Done(val items: List<Inference>, val unreadable: Boolean, val receiptId: String) : GuessState
+    /** A code, never a message (INV-8). */
+    data class Failed(val error: EngineErrorCode) : GuessState
+}
+
 data class State(
     val screen: Screen,
     val prefs: Prefs,
@@ -139,6 +156,8 @@ data class State(
     val draft: String,
     val draftFromShare: Boolean,
     val loaded: Boolean,
+    /** F-25 results by conversation id. */
+    val guesses: Map<String, GuessState> = emptyMap(),
 )
 
 class AirlockSession(val services: Services, private val scope: CoroutineScope) {
@@ -467,11 +486,75 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
                 turns = t.turns + Turn.User(r.raw, sealed.value, sealed, stored) + Turn.Assistant(r.task, Turn.Status.STREAMING, "", emptyList(), null, null),
             )
         }
-        set { it.copy(review = null, currentThreadId = threadId, screen = Screen.THREAD, draft = if (isNew) "" else it.draft, draftFromShare = false) }
+        // A new turn makes an earlier "what could Gemini guess" result stale.
+        set { it.copy(review = null, currentThreadId = threadId, screen = Screen.THREAD, draft = if (isNew) "" else it.draft, draftFromShare = false, guesses = it.guesses - threadId) }
         stream(threadId, sealed, r.task, entities, history, result.sealMs)
         if (isNew) nameThread(threadId, sealed)
         persistThread(threadId)
         return true
+    }
+
+    /**
+     * F-27 Scrub & copy: the sealed version (through the egress gate, exactly like sending) for the user to paste into any
+     * other tool, plus a conversation where the answer can be pasted back and restored. Airlock sends nothing, so no receipt
+     * is written. Returns the text to copy (sealed text + legend), or null when the gate blocked it or copying isn't allowed yet.
+     */
+    fun scrubAndCopy(): String? {
+        val r = current.review ?: return null
+        val result = r.result ?: return null
+        if (result.redTeamPending == true || r.threadId != null) return null
+        // Rules only: the copy leaves Airlock too, so it waits for the same confirmation as sending (FX-07).
+        if (r.needsAck) return null
+        val draft = RedTeam.applyRisks(r.accepted, result.draft)
+        val sealed = try {
+            EgressGate(services.patterns, current.vault).seal(draft)
+        } catch (e: GateBlocked) {
+            setReview { it.copy(blocked = e.hits) }
+            return null
+        }
+        val entities = result.draft.entities
+        val id = UUID.randomUUID().toString()
+        val stored = StoredSealed(draft.text, StoredSealed.legendOf(draft.legend), draft.revealedVaultIds.toList(), draft.keptValues.toList())
+        val t = Thread(id, titleFrom(sealed.value), r.task, entities, listOf(Turn.User(r.raw, sealed.value, sealed, stored)), System.currentTimeMillis(), scrub = true)
+        set { it.copy(threads = listOf(t) + it.threads, review = null, currentThreadId = id, screen = Screen.THREAD, draft = "", draftFromShare = false) }
+        runCatching { services.stores.saveEntities(id, entities) }
+        persistThread(id)
+        return sealed.outbound()
+    }
+
+    /** F-27: restore an answer the user got elsewhere, on this device, with this conversation's placeholders. Nothing is sent. */
+    fun restorePasted(threadId: String, text: String) {
+        val t = current.threads.firstOrNull { it.id == threadId } ?: return
+        if (text.isBlank()) return
+        val me = current.vault.firstOrNull { it.isUser }
+        val restored = Restorer.restore(text, RestoreContext(t.entities, me?.canonical?.split(" ")?.firstOrNull(), t.task.writesAsUser))
+        setThread(threadId) { it.copy(turns = it.turns + Turn.Assistant(t.task, Turn.Status.DONE, restored.text, restored.segments, null, null, pasted = text)) }
+        persistThread(threadId)
+    }
+
+    /** F-25: whether "What could Gemini still guess?" is offered for this conversation. */
+    fun canInferGuesses(thread: Thread?): Boolean =
+        thread != null && !thread.scrub && !thread.busy && services.config.bool("feature_infer_card") && guessable(thread) != null
+
+    /**
+     * F-25: asks Gemini what it can still infer from the sealed text it already saw (cloud-only, new receipt). The outcome is
+     * also kept in `State.guesses`, so the card survives leaving the screen. Returns null when it failed or isn't available.
+     */
+    suspend fun inferGuesses(threadId: String): InferResult? {
+        val sealed = guessable(current.threads.firstOrNull { it.id == threadId }) ?: return null
+        if (current.guesses[threadId] is GuessState.Asking) return null
+        set { it.copy(guesses = it.guesses + (threadId to GuessState.Asking)) }
+        return try {
+            val r = Infer.whatCloudCanGuess(services.engines, services.prompts, ledger, sealed, threadId, services.config.armorExpected)
+            set { it.copy(guesses = it.guesses + (threadId to GuessState.Done(r.inferences, r.unreadable, r.receipt.id)), receipts = ledger.receipts) }
+            r
+        } catch (e: CancellationException) {
+            set { it.copy(guesses = it.guesses - threadId) }
+            throw e
+        } catch (e: Exception) {
+            set { it.copy(guesses = it.guesses + (threadId to GuessState.Failed((e as? EngineError)?.code ?: EngineErrorCode.OTHER))) }
+            null
+        }
     }
 
     /** On-device title from the *sealed* first message (`title.v1`), so a title can't contain a real name. */
@@ -529,13 +612,13 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
                 is Turn.User -> StoredTurn(kind = "user", raw = turn.raw, sealed = turn.stored)
                 is Turn.Assistant -> if (turn.status == Turn.Status.STREAMING) null else StoredTurn(
                     kind = "assistant", task = TaskDto.of(turn.task), status = if (turn.status == Turn.Status.DONE) "done" else "error",
-                    modelText = turn.outcome?.modelText ?: "", error = turn.error?.wire,
+                    modelText = turn.outcome?.modelText ?: turn.pasted ?: "", error = turn.error?.wire,
                     outcome = turn.outcome?.let { o -> StoredOutcome(o.route.wire, o.modelVersion, o.ranOnDevice, o.fellBackToPhone, o.latencyMs, o.receipt?.id, turn.local) },
                 )
             }
         }
         runCatching {
-            services.stores.saveThread(ThreadRecord(1, t.id, t.title, TaskDto.of(t.task), t.createdAt, System.currentTimeMillis(), turns))
+            services.stores.saveThread(ThreadRecord(1, t.id, t.title, TaskDto.of(t.task), t.createdAt, System.currentTimeMillis(), turns, mode = if (t.scrub) "scrub" else null))
         }
     }
 
@@ -589,10 +672,12 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
                     Turn.Assistant(
                         task, if (st.status == "done") Turn.Status.DONE else Turn.Status.ERROR, restored.text, restored.segments, outcome,
                         st.error?.let { w -> EngineErrorCode.entries.firstOrNull { it.wire == w } },
+                        // A finished turn with no outcome was pasted in by the user (F-27), not written by a model here.
+                        pasted = if (outcome == null && st.status == "done") modelText else null,
                     )
                 }
             }
-            Thread(rec.id, rec.title, rec.task.toTask(), entities, turns, rec.createdAt)
+            Thread(rec.id, rec.title, rec.task.toTask(), entities, turns, rec.createdAt, scrub = rec.mode == "scrub")
         }
     }
 
@@ -600,7 +685,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
     fun deleteThread(id: String) {
         runCatching { services.stores.deleteThread(id) }
         set { s ->
-            s.copy(threads = s.threads.filter { it.id != id }).let {
+            s.copy(threads = s.threads.filter { it.id != id }, guesses = s.guesses - id).let {
                 if (s.currentThreadId == id) it.copy(currentThreadId = null, screen = Screen.ASK) else it
             }
         }
@@ -624,7 +709,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
         set {
             it.copy(
                 vault = emptyList(), threads = emptyList(), currentThreadId = null, review = null, chain = null, receipts = emptyList(), prefs = prefs,
-                screen = Screen.ONBOARDING, draft = "", draftFromShare = false,
+                screen = Screen.ONBOARDING, draft = "", draftFromShare = false, guesses = emptyMap(),
             )
         }
     }
@@ -671,6 +756,20 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
             while (head.size > 1 && asciiLower(head.last()) in TRAILING) head.removeAt(head.size - 1)
             val t = head.joinToString(" ")
             return if (t.length >= 3) t.substring(0, 1).uppercase() + t.substring(1) else "New conversation"
+        }
+
+        /**
+         * The sealed text "What could Gemini still guess?" may send again: the latest sealed turn whose answer has a receipt,
+         * i.e. text that already left this device. A turn answered on the device, or one that never got an answer, is never used.
+         */
+        fun guessable(thread: Thread?): SealedText? {
+            val ts = thread?.turns ?: return null
+            for (i in ts.size - 2 downTo 0) {
+                val u = ts[i]
+                val a = ts[i + 1]
+                if (u is Turn.User && u.sealed != null && a is Turn.Assistant && a.outcome?.receipt != null) return u.sealed
+            }
+            return null
         }
 
         fun historyOf(thread: Thread?): SealedHistory {

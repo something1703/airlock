@@ -480,6 +480,7 @@ fun ReviewActionBar(session: AirlockSession, s: State, onSeal: () -> Unit, modif
     if (review.failed) return
     val c = LocalAirlock.current
     val pending = result.redTeamPending == true
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val maxBar = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * 0.55f).toDp() }
     Box(
         modifier.fillMaxWidth().background(c.bg).drawBehind { drawLine(c.stroke, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) },
@@ -498,11 +499,18 @@ fun ReviewActionBar(session: AirlockSession, s: State, onSeal: () -> Unit, modif
         ) {
             if (review.rulesOnly) AckCheck(review.acknowledged, { session.acknowledgeRulesOnly(it) }, stringResource(R.string.ack_rules_only))
             TaskPills(review.task, scroll = true) { session.setReviewTask(it) }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Wrap {
                 AirButton(
                     stringResource(if (pending) R.string.seal_finishing else R.string.seal_send), onSeal,
                     kind = ButtonKind.PRIMARY, icon = AirlockIcons.Shield, enabled = !pending && !review.needsAck,
                 )
+                // F-27: the same gate-checked text, for any other AI or person. Airlock sends nothing. Not for follow-ups.
+                if (review.threadId == null) {
+                    AirButton(
+                        stringResource(R.string.copy_sealed), { session.scrubAndCopy()?.let { copyToClipboard(ctx, it, sensitive = false) } },
+                        enabled = !pending && !review.needsAck, contentDescription = stringResource(R.string.copy_sealed_a11y),
+                    )
+                }
                 AirButton(stringResource(R.string.cancel), { session.cancelReview() }, kind = ButtonKind.GHOST)
             }
         }
