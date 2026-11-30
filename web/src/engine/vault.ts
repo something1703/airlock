@@ -22,6 +22,15 @@ export function allTerms(e: VaultEntry): string[] {
   });
 }
 
+/** "M. Chen" → the initial belongs to the name when another word of the name starts with it. */
+function withInitial(span: { start: number; end: number }, text: string, parts: readonly { text: string }[]): { start: number; end: number } {
+  const m = /(?:^|[^\p{L}\p{N}])(\p{Lu})\.? $/u.exec(text.slice(Math.max(0, span.start - 4), span.start));
+  if (!m) return span;
+  const initial = m[1]!.toLowerCase();
+  if (!parts.some((p) => p.text.toLowerCase().startsWith(initial))) return span;
+  return { start: span.start - (m[0].length - m[0].indexOf(m[1]!)), end: span.end };
+}
+
 /** D1 — Vault matcher (highest-priority detector). Folded, word-bounded; longer terms win. */
 export class VaultMatcher {
   constructor(readonly entries: readonly VaultEntry[]) {}
@@ -40,8 +49,10 @@ export class VaultMatcher {
     }
     // A saved name's words on their own ("Ms Chen", "sharma", "José") are the same person (FX-03).
     for (const entry of this.entries) {
-      for (const part of nameParts(allTerms(entry), entry.category, true)) {
-        for (const span of ranges(part.text, text, part.caseSensitive)) {
+      const parts = nameParts(allTerms(entry), entry.category, true);
+      for (const part of parts) {
+        for (const found of ranges(part.text, text, part.caseSensitive)) {
+          const span = withInitial(found, text, parts);
           if (!hits.some((h) => spansOverlap(h.span, span))) hits.push({ span, entry });
         }
       }

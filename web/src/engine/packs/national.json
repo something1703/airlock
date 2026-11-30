@@ -83,7 +83,7 @@
       "subtype": "postcode",
       "confidence": "medium",
       "group": 1,
-      "regex": "\\b[A-Z][a-z]{2,}(?:,| -)? ([1-9]\\d{5})\\b"
+      "regex": "\\b(?!(?:Budget|Order|Invoice|Total|Amount|Ref|Code|Number|Call|Dial|Room|Page|Ticket|Version|Around|About|Over|Under|Nearly|Only|Paid|Pay|Cost|Price|Salary|Rent|Fee|Bill|Use|Enter|Type|Send|Sent|Got|Need|Have|With|From|Then|And|The|For|Rs|No)\\b)[A-Z][a-z]{2,}(?:,| -)? ([1-9]\\d{5})\\b(?! ?(?:rupees|rs|inr|units|people|km|kg|usd|dollars|euros|pounds|%))"
     },
     {
       "id": "in_vehicle",
