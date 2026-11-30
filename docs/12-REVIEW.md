@@ -10,6 +10,38 @@ Each problem below has an ID so fixes can refer to it.
 
 ---
 
+## Status, 30 Nov
+
+Fixed in the reference (web) engine and ported to Swift and Kotlin, each proven by a test in `web/tests/redteam.test.ts` and a case in `spec/fixtures/redteam.json`:
+
+| Problem | Status |
+|---------|--------|
+| PR-02 Proof sends without review | **Fixed (web).** Nothing is sent until the user ticks the sealed claims and confirms |
+| PR-03 name alone or in another case | **Fixed.** Name words are sealed as the same entity; everyday-word names stay case-sensitive |
+| PR-04 Indic names | **Fixed.** Also digits of any script |
+| PR-05 imperfect model output | **Fixed.** Forgiving matching, and a `modelUnclear` review reason |
+| PR-06 rules undo the model | **Fixed.** The stricter subtype wins |
+| PR-07 free-text roles | **Fixed.** Fixed role vocabulary; the role tool returns only vetted wording |
+| PR-08, PR-09 identifier formats, partial seals | **Fixed for every listed test case.** Not every format in the red-team report has a rule (postcodes outside India/UK/US, non-English street formats, nicknames, cross-script spellings) |
+| PR-10 Vault variants | **Fixed** for hyphen/space, German transliteration, joined names and honorifics. Nicknames and other scripts need an alias |
+| PR-11 rules-only is only a banner | **Fixed (web).** Send and Copy need an explicit tick |
+| PR-12 red-team opt-in | **Fixed.** Rewrites are applied by default with Undo |
+| PR-13 restore | **Partly.** Typed contact legends and no bare-token restore. A number from a pasted scam can still be restored into advice (accepted risk) |
+| PR-14 | **Fixed** except chunk overlap for hard-split text and the unchecked Firestore backup of model replies |
+| UX-03, UX-04, UX-05 | **Fixed (web)** |
+| UX-06 | **Fixed** for the "14 days" and rent cases |
+| UX-07 | **Fixed.** Generic and one-word guesses are dropped; at most 3 |
+| UX-08, UX-11, UX-12, UX-14 | **Fixed (web)**; native screens in progress |
+| UX-09 | Fixed earlier (FX-02): quick tasks skip sealing and Review |
+| UX-13 | **Fixed** for the password and PIN-code traps. Long input is still cut silently |
+| EV-02 | **Fixed (web)**; native in progress |
+
+Still open: UX-01 live timing run and the `detect.v2` decision; UX-10 (Search grounding quota); CN-05; native Proof, tools and backup (§3.4); EV-01 real benchmark; a fresh live walkthrough of §1.
+
+PR-01 is a property of the design, not a bug: the gate still only knows what detection found. What changed is how much detection finds and that an unusable model answer now forces review.
+
+---
+
 ## 1. How this was checked
 
 | What | How | Date |
