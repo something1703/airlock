@@ -31,7 +31,10 @@ export interface RedTeamResult {
   unavailable: boolean;
 }
 
-export const MAX_RISKS_PER_ROUND = 6;
+export const MAX_RISKS_PER_ROUND = 3;
+
+/** Guesses that say nothing about a particular person — not worth a warning (FX-07). */
+const GENERIC_GUESS = /^(?:(?:is|are|was) )?(?:an? |the )?(?:team member|member of a team|employee|worker|person|adult|human|someone|writer|user|customer|tenant|works? (?:for|at|in) (?:an? |the )?(?:company|business|organi[sz]ation|team|office|job))\b/iu;
 const TOKEN = /\[\[[A-Z]+_(?:[0-9]+|ME)\]\]/g;
 
 function placeholderSpans(text: string): TextSpan[] {
@@ -128,7 +131,8 @@ export class RedTeam {
       rounds = round;
       const guesses = await this.attack(current);
       if (guesses === null) return { risks: all, applied, draft: current, rounds, unavailable: true };
-      const risky = filterGuesses(guesses, current.text);
+      const softened = current.replacements.filter((r) => r.kind === "generalised" || r.kind === "bucketed" || r.kind === "redteam").map((r) => r.sealedSpan);
+      const risky = filterGuesses(guesses, current.text, softened);
       if (risky.length === 0) break;
       const risks: Risk[] = [];
       for (const [i, g] of risky.entries()) {
@@ -192,16 +196,29 @@ export class RedTeam {
   }
 }
 
-/** Keeps medium+ guesses whose evidence really is in the draft (as written there), max 6. */
-export function filterGuesses(guesses: Guess[], text: string): Guess[] {
+/**
+ * Keeps medium+ guesses whose evidence really is in the draft (as written there), max 3. Dropped as noise (FX-07):
+ * a generic guess ("is a team member"); evidence that is one ordinary word (lower-case, or the capitalised first
+ * word of a sentence); evidence that is mostly text Airlock already made less specific (`softened` spans).
+ */
+export function filterGuesses(guesses: Guess[], text: string, softened: readonly TextSpan[] = []): Guess[] {
   const seen = new Set<string>();
   const kept: Guess[] = [];
   for (const g of guesses) {
     if (confidenceRank(g.confidence) < confidenceRank("medium")) continue;
     if (!maskTokens(g.evidence).replace(/[\s\p{P}]/gu, "")) continue;
+    if (GENERIC_GUESS.test(g.guess.trim())) continue;
     const span = locate(g.evidence, text)[0];
     if (!span) continue;
     const asWritten = text.slice(span.start, span.end);
+    const words = maskTokens(asWritten).split(/\s+/u).filter(Boolean);
+    if (words.length === 1 && tokensIn(asWritten).length === 0 && /^\p{L}+$/u.test(words[0]!)) {
+      const before = text.slice(0, span.start).trimEnd();
+      const sentenceStart = before === "" || /[.!?\n:]$/u.test(before);
+      if (words[0] === words[0]!.toLowerCase() || sentenceStart) continue;
+    }
+    const covered = softened.reduce((n, sp) => n + Math.max(0, Math.min(sp.end, span.end) - Math.max(sp.start, span.start)), 0);
+    if (covered * 2 > span.end - span.start) continue;
     if (seen.has(asWritten)) continue;
     seen.add(asWritten);
     kept.push({ ...g, evidence: asWritten });

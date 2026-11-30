@@ -307,7 +307,7 @@ describe("seal pipeline", () => {
     expect(r.draft.text).toContain("[[PERSON_1]]");
     expect(() => new EgressGate(patterns, vault).seal(r.draft)).not.toThrow();
   });
-  it("staged (web): balanced shows the draft before the red-team finishes; strict waits", async () => {
+  it("staged (web): balanced shows the draft before the red-team finishes; its rewrites arrive applied", async () => {
     const townRaw = "Hi Raj, I work nights at Mercy General Hospital near the old mill. Thanks, Maya Chen";
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => (release = r));
@@ -326,10 +326,10 @@ describe("seal pipeline", () => {
     expect(full.timings.redTeamCalls).toBeGreaterThan(0);
     expect(full.timings.totalMs).toBe(result.timings.totalMs);
     expect(full.risks).toHaveLength(1);
-    expect(full.draft.text).toBe(result.draft.text);
-    expect(full.reasons).toContainEqual({ kind: "risks", count: 1 });
-
-    expect(full.acceptedRisks).toEqual([]);
+    // FX-07: Balanced applies the safer wording by default; Review shows the change with Undo.
+    expect(full.acceptedRisks).toHaveLength(1);
+    expect(full.draft.text).not.toContain("near the old mill");
+    expect(pendingRisks(full)).toEqual([]);
   });
   it("staged (web): strict also shows the draft first; its rewrites arrive with the late result, and Review stays mandatory", async () => {
     const townRaw = "Hi Raj, I work nights at Mercy General Hospital near the old mill. Thanks, Maya Chen";
@@ -353,17 +353,20 @@ describe("seal pipeline", () => {
     expect(full.reasons.some((r) => r.kind === "risks")).toBe(false);
     expect(() => new EgressGate(patterns, vault).seal(full.draft)).not.toThrow();
   });
-  it("balanced returns risk cards; accepting them reseals without new model calls", async () => {
+  it("balanced applies red-team rewrites by default; undoing one reseals without new model calls", async () => {
     const townRaw = "Hi Raj, I work nights at Mercy General Hospital near the old mill. Thanks, Maya Chen";
     const p = new MockPhoneEngine((id, prompt) => (id === "attack.v1" ? guesses([["location", "near the old mill", "medium"]]) : id === "gen.v1" ? JSON.stringify({ rewrite: prompt.includes("Phrase to rewrite: Mercy General Hospital") ? "a large hospital" : "in the area" }) : detectAnswer));
     const pl = pipe(p);
     const r = await pl.run(townRaw);
     expect(r.risks.length).toBe(1);
-    expect(r.requiresReview).toBe(true);
+    // FX-07: the rewrite is applied by default…
+    expect(r.acceptedRisks).toHaveLength(1);
+    expect(r.draft.text).toContain("at a large hospital in the area.");
+    expect(pendingRisks(r)).toEqual([]);
+    // …and undoing it reseals without new model calls.
     const calls = p.calls.length;
-    const accepted = pl.reseal(r, new Map(), r.risks);
-    expect(accepted.draft.text).toContain("at a large hospital in the area.");
-    expect(pendingRisks(accepted)).toEqual([]);
+    const undone = pl.reseal(r, new Map(), []);
+    expect(undone.draft.text).toContain("near the old mill");
     expect(p.calls.length).toBe(calls);
   });
   it("vault reveal via override, secrets force review", async () => {

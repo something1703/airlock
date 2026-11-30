@@ -76,7 +76,7 @@ function reasonText(r: ReviewReason): string {
     case "lowConfidence": return "Some details might be private (amber dot). Decide whether to protect them.";
     case "ambiguous": return "Some words could be a name or an ordinary word. Please check.";
     case "secretsFound": return "This contains a code or password. It has been removed — never share these.";
-    case "risks": return `Someone could still guess ${r.count === 1 ? "one thing" : `${r.count} things`} about you. See below.`;
+    case "risks": return `${r.count === 1 ? "One thing" : `${r.count} things`} in this message could still point to you. See the suggestions below.`;
     case "redTeamUnavailable": return "Airlock couldn't check what someone could still guess. Read the sealed text carefully.";
   }
 }
@@ -117,6 +117,7 @@ export function ReviewScreen() {
   const [view, setView] = useState<"sealed" | "raw">("sealed");
   const [sending, setSending] = useState(false);
   const [phrase, setPhrase] = useState("");
+  const [ack, setAck] = useState(false);
   if (!review) return null;
   const { result } = review;
   const risks = s.pendingRisks();
@@ -148,6 +149,11 @@ export function ReviewScreen() {
 
   const entities = result.draft.entities.sorted();
   const sealed = entities.filter((e) => e.action.kind !== "keep");
+  const replaced = sealed.filter((e) => e.action.kind !== "generalise").length;
+  const applied = review.accepted.filter((r) => r.suggestion);
+  // Rules only (no on-device model): names can't be found by rules, so the user must confirm they read it (FX-07).
+  const rulesOnly = result.reasons.some((r) => r.kind === "phoneUnavailable");
+  const needsAck = rulesOnly && !ack;
   const kept = entities.filter((e) => e.action.kind === "keep");
   const generalised = result.draft.replacements.filter((r) => r.kind === "generalised" || r.kind === "bucketed" || r.kind === "redteam").length;
   const describe = (e: Entity): string => (e.action.kind === "keep" ? "sent as written" : e.action.kind === "generalise" ? `sent as “${e.generalisedText ?? "a general description"}”` : e.action.kind === "block" ? "removed" : "replaced");
@@ -179,7 +185,7 @@ export function ReviewScreen() {
       <div className="card sealed-card enter" key={view} onMouseUp={() => { const sel = window.getSelection()?.toString().trim() ?? ""; if (sel && sel.length <= 120 && !sel.includes("\n")) setPhrase(sel); }}>
         {view === "sealed" ? <SealedPreview draft={result.draft} onChip={(e) => s.toggleEntity(e.id)} /> : <div className="prose">{result.normalised.text}</div>}
         <div className="summary-bar" style={{ marginTop: 14 }}>
-          <span><b className="counter" key={`p${sealed.length}`}>{sealed.length}</b> protected</span>
+          <span><b className="counter" key={`p${replaced}`}>{replaced}</b> replaced</span>
           <span><b className="counter" key={`g${generalised}`}>{generalised}</b> made less specific</span>
           <span><b className="counter" key={`k${kept.length}`}>{kept.length}</b> sent as written</span>
           <span className="spacer" />
@@ -192,6 +198,19 @@ export function ReviewScreen() {
         <div className="card row enter" role="status" style={{ gap: 12 }}>
           <span className="dot-pulse" aria-hidden="true" />
           <div><b>Checking what someone could still guess…</b><div className="small">Still on your device. You can review and change details meanwhile; sending unlocks when the check is done.</div></div>
+        </div>
+      )}
+
+      {applied.length > 0 && (
+        <div className="card stack enter" style={{ gap: 8 }}>
+          <h2 style={{ margin: 0 }}>Airlock made {applied.length === 1 ? "one change" : `${applied.length} changes`} to hide more</h2>
+          <p className="small" style={{ margin: 0 }}>Each of these could have pointed to you. Undo any you'd rather send as written.</p>
+          {applied.map((r) => (
+            <div className="applied-row" key={r.id}>
+              <div style={{ flex: 1 }}><span className="was"><WithChips text={r.evidence} entities={result.draft.entities} /></span> <span aria-hidden="true">→</span><span className="sr-only"> changed to </span> <b><WithChips text={r.suggestion ?? ""} entities={result.draft.entities} /></b></div>
+              <button className="btn btn-ghost" onClick={() => s.undoRisk(r)}>Undo</button>
+            </div>
+          ))}
         </div>
       )}
 
@@ -220,8 +239,8 @@ export function ReviewScreen() {
       <ProtectBar phrase={phrase} setPhrase={setPhrase} />
 
       {entities.length > 0 && (
-        <div className="card enter" style={{ "--i": 2 } as CSSProperties}>
-          <h2>Details</h2>
+        <details className="card enter details-card" style={{ "--i": 2 } as CSSProperties}>
+          <summary><h2>{entities.length === 1 ? "1 detail" : `${entities.length} details`} found</h2><span className="small">Show and change</span></summary>
           <div className="entity-list">
             {entities.map((e) => {
               const isProtected = e.action.kind !== "keep";
@@ -240,31 +259,28 @@ export function ReviewScreen() {
               );
             })}
           </div>
-        </div>
+        </details>
       )}
 
-      <div className="row" role="group" aria-label="What do you want?">
-        {TASKS.map((t) => <button key={t.label} className="pill" aria-pressed={JSON.stringify(t.task) === JSON.stringify(review.task)} onClick={() => s.setReviewTask(t.task)}>{t.label}</button>)}
-      </div>
-      <div className="row">
-        <button className="btn btn-primary" disabled={sending || result.redTeamPending === true} onClick={() => void send()}><span className="row" style={{ gap: 8 }}><IconShield size={16} /> {result.redTeamPending ? "Finishing the check…" : "Seal & send"}</span></button>
-        {!review.threadId && (
-          <>
-            <button className="btn" disabled={sending || result.redTeamPending === true} onClick={() => void copySealed()} aria-describedby="copy-sealed-hint">Copy sealed version</button>
-            <span id="copy-sealed-hint" className="sr-only">Copies the sealed text to use with any other AI or person. Airlock sends nothing.</span>
-          </>
+      <div className="action-bar" role="group" aria-label="Send">
+        {rulesOnly && (
+          <label className="ack"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /> I've read this and it's safe to send. The on-device model wasn't available, so names may not be hidden.</label>
         )}
-        <button className="btn btn-ghost" onClick={() => s.go(review.threadId ? "thread" : "ask")}>Cancel</button>
-        <span className="small">Gemini sees only the left-hand version. Real names come back on your device.</span>
-      </div>
-
-      {sending && (
-        <div className="door" aria-hidden="true">
-          <div className="panel left" /><div className="panel right" />
-          <div className="ring" />
-          <div className="glyph"><Logo size={84} animated /><span>Sealed · leaving your device</span></div>
+        <div className="row" role="group" aria-label="What do you want?">
+          {TASKS.map((t) => <button key={t.label} className="pill" aria-pressed={JSON.stringify(t.task) === JSON.stringify(review.task)} onClick={() => s.setReviewTask(t.task)}>{t.label}</button>)}
         </div>
-      )}
+        <div className="row">
+          <button className="btn btn-primary" disabled={sending || result.redTeamPending === true || needsAck} onClick={() => void send()}><span className="row" style={{ gap: 8 }}><IconShield size={16} /> {result.redTeamPending ? "Finishing the check…" : "Seal & send"}</span></button>
+          {!review.threadId && (
+            <>
+              <button className="btn" disabled={sending || result.redTeamPending === true || needsAck} onClick={() => void copySealed()} aria-describedby="copy-sealed-hint">Copy sealed version</button>
+              <span id="copy-sealed-hint" className="sr-only">Copies the sealed text to use with any other AI or person. Airlock sends nothing.</span>
+            </>
+          )}
+          <button className="btn btn-ghost" onClick={() => s.go(review.threadId ? "thread" : "ask")}>Cancel</button>
+          <span className="small">Gemini sees only the sealed version. Real names come back on your device.</span>
+        </div>
+      </div>
     </div>
   );
 }

@@ -74,7 +74,8 @@ export class PolicyEngine {
   }
 
   get redTeamMode(): RedTeamMode {
-    return this.dial === "open" ? "off" : this.dial === "balanced" ? "suggest" : "autoApply";
+    // FX-07: the safer wording is applied by default in Balanced too; Review shows each change with Undo.
+    return this.dial === "open" ? "off" : "autoApply";
   }
   get reviewMode(): ReviewMode {
     return this.dial === "open" ? "onlyIfRisk" : this.dial === "balanced" ? "ifLowConfidenceOrRisk" : "always";

@@ -463,8 +463,8 @@ describe("AirlockSession (demo engines, end to end)", () => {
   });
 
   it("titles never contain placeholder tokens", () => {
-    expect(titleFrom("Hi [[PERSON_1]], the heater at [[LOC_1]] has been broken")).toBe("Hi someone the heater at a place");
-    expect(titleFrom("[[PERSON_ME]]")).toBe("Me");
-    expect(titleFrom("[[SECRET_1]] !!")).toBe("A code");
+    expect(titleFrom("Hi [[PERSON_1]], the heater at [[LOC_1]] has been broken")).toBe("The heater has been broken");
+    expect(titleFrom("[[PERSON_ME]]")).toBe("New conversation");
+    expect(titleFrom("[[SECRET_1]] !!")).toBe("New conversation");
   });
 });

@@ -57,8 +57,11 @@ export class ReceiptLedger {
     const recent = this.receipts.filter((r) => r.createdAt >= iso);
     const byCategory: Record<string, number> = {};
     const cats = new Set<string>(ALL_CATEGORIES);
-    for (const r of recent) for (const [k, v] of Object.entries(r.counts)) if (cats.has(k)) byCategory[k] = (byCategory[k] ?? 0) + v;
-    const generalised = recent.reduce((a, r) => a + (r.counts["generalised"] ?? 0), 0);
+    // The same sealed text sent again (e.g. "what could Gemini guess?") is another request, not more details (UX-11).
+    const seen = new Set<string>();
+    const distinct = recent.filter((r) => (seen.has(r.outboundSha256) ? false : (seen.add(r.outboundSha256), true)));
+    for (const r of distinct) for (const [k, v] of Object.entries(r.counts)) if (cats.has(k)) byCategory[k] = (byCategory[k] ?? 0) + v;
+    const generalised = distinct.reduce((a, r) => a + (r.counts["generalised"] ?? 0), 0);
     return {
       requests: recent.length, sealedDetails: Object.values(byCategory).reduce((a, b) => a + b, 0) + generalised, generalised,
       onDeviceAnswers: this.onDevice.filter((d) => d >= since).length + recent.filter((r) => r.modelVersion === CHROME_ON_DEVICE_MODEL).length,

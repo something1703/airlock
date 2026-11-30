@@ -494,7 +494,14 @@ export class AirlockSession {
     const r = this.state.review;
     if (r) this.reseal(r.overrides, [...r.accepted.filter((x) => x.id !== risk.id), risk]);
   }
-  dismissRisk(risk: Risk): void {
+/** Undo a red-team rewrite Airlock applied by default (FX-07): the original wording goes back and the card is not shown again. */
+  undoRisk(risk: Risk): void {
+    const r = this.state.review;
+    if (!r) return;
+    this.setReview({ dismissed: new Set([...r.dismissed, risk.id]) });
+    this.reseal(r.overrides, r.accepted.filter((x) => x.id !== risk.id));
+  }
+    dismissRisk(risk: Risk): void {
     const r = this.state.review;
     if (r) this.setReview({ dismissed: new Set([...r.dismissed, risk.id]) });
   }
@@ -873,12 +880,13 @@ export function cleanTitle(out: string): string | null {
 
 /** First few words of the sealed text, placeholders removed (title.v1 on device is a later refinement). */
 export function titleFrom(sealed: string): string {
-  const nouns: Record<string, string> = { PERSON: "someone", ORG: "an organisation", LOC: "a place", CONTACT: "a contact", ID: "an ID", DATE: "a date", HEALTH: "a health detail", SECRET: "a code" };
-  const words = sealed.replace(/\[\[PERSON_ME\]\]/g, "me").replace(/\[\[([A-Z]+)_\d+\]\]/g, (_, p: string) => nouns[p] ?? "something").replace(/[^\p{L}\p{N}' ]+/gu, " ").split(/\s+/).filter(Boolean);
-  const head = words.slice(0, 7);
-  while (head.length > 1 && /^(a|an|the|at|to|of|and|or|in|on|for|with|my|your)$/i.test(head.at(-1)!)) head.pop();
+  // Placeholders are dropped, not spelled out ("Hi someone the heater at a place" read badly), and so is a greeting.
+  const words = sealed.replace(/(?:\b(?:at|in|on|to|from|with|for|of|near|by)\s+)?\[\[[A-Z]+_(?:\d+|ME)\]\]/gi, " ").replace(/[^\p{L}\p{N}' ]+/gu, " ").split(/\s+/).filter(Boolean);
+  while (words.length > 1 && /^(hi|hello|hey|dear|team|all|everyone|regards|thanks)$/i.test(words[0]!)) words.shift();
+  const head = words.slice(0, 6);
+  while (head.length > 1 && /^(a|an|the|at|to|of|and|or|in|on|for|with|my|your|since|has|is|was|been)$/i.test(head.at(-1)!)) head.pop();
   const t = head.join(" ");
-  return t ? t[0]!.toUpperCase() + t.slice(1) : "Sealed request";
+  return t.length >= 3 ? t[0]!.toUpperCase() + t.slice(1) : "New conversation";
 }
 
 /** The follow-up sent when an answer was cut off. Contains nothing private; still gate-checked. */
