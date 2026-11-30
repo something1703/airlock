@@ -17,8 +17,49 @@ async function expectSealed([, raw, needles, opts]: Case): Promise<void> {
   expect(leaks(r, needles), `outbound: ${r.outbound}`).toEqual([]);
 }
 
+/** Cases still open. Remove an id here when its fix lands. */
+const OPEN: ReadonlySet<string> = new Set([
+  "PR-14 dotless i look-alike",
+  "PR-03 user surname alone (Ms Chen)",
+  "PR-03 Vault surname alone (Ms Sharma)",
+  "PR-03 initials (P. Sharma)",
+  "PR-03 Vault surname with title (Mr. García)",
+  "PR-03 Vault first name without alias (José)",
+  "PR-03 plural possessive (the Sharmas')",
+  "PR-03 detected surname lower-case (kumar)",
+  "PR-03 detected surname upper-case (KUMAR)",
+  "PR-03 detected first name lower-case (rajesh)",
+  "PR-03 name in a filename (rajesh_kumar.pdf)",
+  "PR-03 two-letter surname (Li)",
+  "PR-04 Devanagari Vault name",
+  "PR-04 Devanagari model name, later parts",
+  "PR-05 title in the model's span",
+  "PR-05 name across a line break",
+  "PR-05 double space in the model's span",
+  "PR-05 diacritics dropped by the model",
+  "PR-08 card repeated with dots",
+  "PR-08 spelled-out email",
+  "PR-08 SSN with en dashes",
+  "PR-08 lower-case IBAN",
+  "PR-08 Devanagari digits phone",
+  "PR-08 UPI ID",
+  "PR-08 URL without scheme",
+  "PR-08 lower-case PAN",
+  "PR-08 Indian PIN code",
+  "PR-08 date of birth in words",
+  "PR-08 OTP without a trigger word",
+  "PR-08 password after 'pass is'",
+  "PR-08 JWT header",
+  "PR-09 accented email local part",
+  "PR-09 URL userinfo password",
+  "PR-09 Vault name in a URL slug",
+  "PR-10 hyphen written as a space",
+  "PR-10 German umlaut transliterated",
+  "PR-10 hashtag joined name",
+]);
+
 /** Registers each case as open (`it.fails`) or fixed (`it`). */
-function cases(list: readonly Case[], open: ReadonlySet<string> = new Set(list.map((c) => c[0]))): void {
+function cases(list: readonly Case[], open: ReadonlySet<string> = OPEN): void {
   for (const c of list) (open.has(c[0]) ? it.fails : it)(c[0], () => expectSealed(c));
 }
 
@@ -77,12 +118,12 @@ describe("PR-05 imperfect model spans", () => {
     ["PR-05 diacritics dropped by the model", "I met José García yesterday.", "Jose Garcia", "José"],
   ];
   for (const [id, raw, said, needle] of imperfect) {
-    it.fails(id, async () => {
+    it(id, async () => {
       const r = await seal(raw, { items: [{ text: said, type: "PERSON", confidence: "high" }] });
       expect(leaks(r, [needle]).length === 0 || r.reasons.includes("modelUnclear")).toBe(true);
     });
   }
-  it.fails("PR-05 unknown type label (FULL_NAME)", async () => {
+  it("PR-05 unknown type label (FULL_NAME)", async () => {
     const r = await seal("Rajesh Kumar hit me.", { items: [{ text: "Rajesh Kumar", type: "FULL_NAME", confidence: "high" }] });
     expect(leaks(r, ["Rajesh"]).length === 0 || r.reasons.includes("modelUnclear")).toBe(true);
   });

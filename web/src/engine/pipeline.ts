@@ -40,6 +40,7 @@ export type ReviewReason =
   | { kind: "phoneUnavailable"; availability: PhoneAvailability }
   | { kind: "llmFailed"; chunks: number[] }
   | { kind: "refused"; chunks: number[] }
+  | { kind: "modelUnclear"; count: number }
   | { kind: "lowConfidence" }
   | { kind: "ambiguous" }
   | { kind: "secretsFound" }
@@ -273,6 +274,7 @@ function finalise(r: SealResult, mode: ReviewMode): SealResult {
   if (r.detection.unavailable !== null) reasons.push({ kind: "phoneUnavailable", availability: r.detection.unavailable });
   if (r.detection.failedChunks.length) reasons.push({ kind: "llmFailed", chunks: r.detection.failedChunks });
   if (r.detection.refusedChunks.length) reasons.push({ kind: "refused", chunks: r.detection.refusedChunks });
+  if (r.detection.unclear > 0) reasons.push({ kind: "modelUnclear", count: r.detection.unclear });
   const present = new Set(r.merge.mentions.map((x) => x.entityId));
   const lowConfidenceSealed = [...present].some((id) => {
     const e = r.draft.entities.get(id);

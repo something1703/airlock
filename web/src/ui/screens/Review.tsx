@@ -72,6 +72,7 @@ function reasonText(r: ReviewReason): string {
     case "phoneUnavailable": return "The on-device model isn't available, so Airlock used strict rules. Please check everything.";
     case "llmFailed": return "The on-device model couldn't read part of this. Rules were used there — please check it.";
     case "refused": return "The on-device model declined to read part of this. Rules were used there — please check it.";
+    case "modelUnclear": return "The on-device model mentioned something we couldn't find in your text. Please read it through.";
     case "lowConfidence": return "Some details might be private (amber dot). Decide whether to protect them.";
     case "ambiguous": return "Some words could be a name or an ordinary word. Please check.";
     case "secretsFound": return "This contains a code or password. It has been removed — never share these.";

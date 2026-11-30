@@ -102,9 +102,20 @@ function resolveOverlaps(input: Candidate[], text: string): Accepted[] {
       }
     }
     const same = overlapping.find((i) => kept[i]!.category === c.category);
-    if (same !== undefined) kept[same]!.extraForms.add(c.text);
+    if (same !== undefined) {
+      const k = kept[same]!;
+      k.extraForms.add(c.text);
+      // The stricter finding wins on the same span (FX-05): a pattern's plain "date" must not undo a model's "dob".
+      if (spanEquals(k.span, c.span) && stricter(c.subtype ?? null, k.subtype)) k.subtype = c.subtype ?? null;
+    }
   }
   return kept.sort((a, b) => compareSpans(a.span, b.span));
+}
+
+/** `dob` over `date`, an address-like subtype over `place`. */
+function stricter(candidate: string | null, kept: string | null): boolean {
+  if (candidate === "dob" && kept !== "dob") return true;
+  return candidate === "address" && (kept === "place" || kept === null);
 }
 
 function stripPossessive(s: string): string {
