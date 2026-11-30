@@ -209,7 +209,7 @@
         }
       ],
       "overrides": [],
-      "expectedText": "I live in a city and work at an organisation.",
+      "expectedText": "I live in a certain place and work at an organisation.",
       "expectedLegend": []
     },
     {

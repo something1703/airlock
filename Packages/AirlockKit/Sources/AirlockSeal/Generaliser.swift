@@ -22,7 +22,7 @@ public enum Generaliser {
     public static func ladderDefault(for e: Entity, level: Int, today: Date = Date()) -> String {
         switch e.category {
         case .org: return "an organisation"
-        case .location: return level >= 3 ? "a place" : "a city"
+        case .location: return level >= 3 ? "a place" : "a certain place"
         case .health: return level >= 3 ? "a health matter" : "a medical condition"
         case .quasi: return "a specific detail"
         case .date:

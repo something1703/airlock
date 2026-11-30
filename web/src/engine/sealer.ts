@@ -1,6 +1,6 @@
 import rolesPack from "./packs/roles.json";
 import { contains, fold } from "./foldedSearch";
-import { ladderDefault, validateRewrite } from "./generaliser";
+import { ladderDefault, validateRewrite, plausibleGeneral } from "./generaliser";
 import type { MergeResult } from "./merger";
 import { findMoney } from "./money";
 import type { NormalisedText } from "./normaliser";
@@ -33,6 +33,12 @@ export interface SealDraft {
   revealedVaultIds: ReadonlySet<string>;
   /** Folded values the user explicitly chose to keep (gate check G3 allows these). */
   keptValues: ReadonlySet<string>;
+}
+
+/** "at the Jewel-Osco" + "an organisation" → "at the organisation", not "at the an organisation". */
+export function afterArticle(text: string, start: number, replacement: string): string {
+  if (!/(?:^|[^\p{L}])(?:the|a|an|my|our|his|her|their|this|that) $/iu.test(text.slice(Math.max(0, start - 8), start))) return replacement;
+  return replacement.replace(/^(?:the|a|an) /iu, "");
 }
 
 const ROLE_WORDS = new Set<string>((rolesPack as { words: string[] }).words);
@@ -108,7 +114,10 @@ export class Sealer {
       e.action = this.policy.action(e, override);
       if (e.action.kind === "generalise") {
         const r = rewrites.get(id);
-        e.generalisedText = r !== undefined && validateRewrite(r, e.canonical, map, this.patterns) ? r : ladderDefault(e, e.action.level, this.today);
+        // A place is never described by the model: it tends to describe the wrong thing ("Southport" → "a local business
+        // on a main street"). Other rewrites must also fit the sentence (no sentence punctuation, ≤ 6 words).
+        const usable = r !== undefined && e.category !== "location" && plausibleGeneral(r, e.canonical) && validateRewrite(r, e.canonical, map, this.patterns);
+        e.generalisedText = usable ? r : ladderDefault(e, e.action.level, this.today);
       }
       if (e.action.kind === "keep" && override) {
         for (const f of e.surfaceForms) kept.add(fold(f));
@@ -126,7 +135,7 @@ export class Sealer {
         case "keep": break;
         case "placeholder": edits.push({ span: m.span, replacement: idToken(e.id), id: e.id, kind: "placeholder" }); break;
         case "block": edits.push({ span: m.span, replacement: idToken(e.id), id: e.id, kind: "blocked" }); break;
-        case "generalise": edits.push({ span: m.span, replacement: e.generalisedText ?? "something", id: e.id, kind: "generalised" }); break;
+        case "generalise": edits.push({ span: m.span, replacement: afterArticle(text.text, m.span.start, e.generalisedText ?? "something"), id: e.id, kind: "generalised" }); break;
       }
     }
     if (this.policy.bucketsMoney) {

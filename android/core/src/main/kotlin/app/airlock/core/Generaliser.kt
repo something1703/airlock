@@ -129,7 +129,7 @@ object Generaliser {
     /** The fallback phrase for an entity at a generalisation level (never contains the entity's value). */
     fun ladderDefault(e: Entity, level: Int, today: Instant = Instant.now()): String = when (e.category) {
         PrivacyCategory.ORG -> "an organisation"
-        PrivacyCategory.LOCATION -> if (level >= 3) "a place" else "a city"
+        PrivacyCategory.LOCATION -> if (level >= 3) "a place" else "a certain place"
         PrivacyCategory.HEALTH -> if (level >= 3) "a health matter" else "a medical condition"
         PrivacyCategory.QUASI -> "a specific detail"
         PrivacyCategory.DATE -> {

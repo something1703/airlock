@@ -381,7 +381,7 @@ seal_cases = [
   {"name": "open keeps town and org", "dial": "open", "today": "2026-11-21", "text": town, "vault": [], "llm": llm_town, "overrides": [],
    "expectedText": town, "expectedLegend": []},
   {"name": "balanced generalises town and org", "dial": "balanced", "today": "2026-11-21", "text": town, "vault": [], "llm": llm_town, "overrides": [],
-   "expectedText": "I live in a city and work at an organisation.", "expectedLegend": []},
+   "expectedText": "I live in a certain place and work at an organisation.", "expectedLegend": []},
   {"name": "secret blocked", "dial": "open", "today": "2026-11-21", "text": secret, "vault": [], "llm": [], "overrides": [],
    "expectedText": "My code is [[SECRET_1]], don't share it.", "expectedLegend": [["SECRET_1", "a secret the user should not share"]]},
   {"name": "vault reveal needs explicit flag", "dial": "balanced", "today": "2026-11-21", "text": "Ask Raj about it.", "vault": vault_seal, "llm": [],
