@@ -106,17 +106,32 @@ class SessionTest {
         assertFalse(s.current.review!!.result!!.draft.text.contains("14 Elm St"))
     }
 
-    @Test fun aRiskCardSuggestionIsAppliedOnlyWhenAccepted() = runTest {
+    @Test fun balancedAppliesTheSaferWordingByDefaultAndUndoPutsTheOriginalBack() = runTest {
         val (svc, rec) = services()
         val s = session(svc, backgroundScope)
         s.startReview(SAMPLE, TaskKind.Help)
-        val risk = s.pendingRisks().single()
-        assertEquals("I work night shifts", risk.suggestion)
-        assertTrue(s.current.review!!.result!!.reasons.any { it is ReviewReason.Risks })
-        assertFalse(s.current.review!!.result!!.draft.text.contains("night shifts"), "suggestions never change the draft by themselves")
-        s.acceptRisk(risk)
-        assertTrue(s.current.review!!.result!!.draft.text.contains("I work night shifts"))
+        // FX-07: the rewrite is applied by default and listed with Undo; there is no pending card.
+        val applied = s.current.review!!.accepted.single()
+        assertEquals("I work night shifts", applied.suggestion)
         assertTrue(s.pendingRisks().isEmpty())
+        assertTrue(s.current.review!!.result!!.draft.text.contains("I work night shifts"))
+        assertFalse(s.current.review!!.result!!.reasons.any { it is ReviewReason.Risks })
+
+        s.undoRisk(applied)
+        val undone = s.current.review!!
+        assertTrue(undone.accepted.isEmpty())
+        assertTrue(applied.id in undone.dismissed)
+        assertFalse(undone.result!!.draft.text.contains("night shifts"), "the original wording is back")
+        assertTrue(undone.result.draft.text.contains(applied.evidence))
+        assertTrue(s.pendingRisks().isEmpty(), "an undone change does not come back as a card")
+        assertTrue(s.send())
+        assertFalse(rec.sent.single().contains("night shifts"))
+    }
+
+    @Test fun anAppliedRewriteIsSentUnlessUndone() = runTest {
+        val (svc, rec) = services()
+        val s = session(svc, backgroundScope)
+        s.startReview(SAMPLE, TaskKind.Help)
         assertTrue(s.send())
         assertTrue(rec.sent.single().contains("I work night shifts"))
     }
@@ -229,6 +244,13 @@ class SessionTest {
         assertTrue(result.requiresReview)
         assertTrue(result.reasons.any { it is ReviewReason.PhoneUnavailable })
         for (raw in listOf("Raj", "Maya", "312-555")) assertFalse(result.draft.text.contains(raw), "Vault + patterns still seal $raw")
+        // FX-07: rules only, so nothing is sent until the user confirms they have read it.
+        assertTrue(s.current.review!!.rulesOnly && s.current.review!!.needsAck)
+        assertFalse(s.send())
+        assertEquals(Screen.REVIEW, s.current.screen)
+        assertTrue(rec.sent.isEmpty() && s.ledger.receipts.isEmpty())
+        s.acknowledgeRulesOnly(true)
+        assertFalse(s.current.review!!.needsAck)
         assertTrue(s.send())
         for (raw in listOf("Raj", "Maya", "312-555")) assertFalse(rec.sent.joinToString().contains(raw))
         assertTrue(phone.calls.isEmpty(), "INV-9: no on-device call, and nothing raw went anywhere else")
@@ -432,8 +454,13 @@ class SessionTest {
         for (bad in listOf("", "{}", "Heater for [[PERSON_1]]", "Heater for PERSON_1", "a ".repeat(40), "one two three four five six seven eight")) {
             assertNull(AirlockSession.cleanTitle(bad), bad)
         }
-        assertEquals("Hi someone the heater at a place", AirlockSession.titleFrom("Hi [[PERSON_1]], the heater at [[LOC_1]] has been broken"))
-        assertEquals("Me", AirlockSession.titleFrom("[[PERSON_ME]]"))
-        assertEquals("A code", AirlockSession.titleFrom("[[SECRET_1]] !!"))
+        assertEquals("The heater has been broken", AirlockSession.titleFrom("Hi [[PERSON_1]], the heater at [[LOC_1]] has been broken"))
+        assertEquals("New conversation", AirlockSession.titleFrom("[[PERSON_ME]]"))
+        assertEquals("New conversation", AirlockSession.titleFrom("[[SECRET_1]] !!"))
+        // Greetings go, a preposition goes with its placeholder, six words at most, no dangling small word.
+        assertEquals("Please fix the heater", AirlockSession.titleFrom("Dear team, thanks — please fix the heater for [[PERSON_2]] since [[DATE_1]]"))
+        assertEquals("My landlord won't answer", AirlockSession.titleFrom("Hello [[PERSON_1]]. My landlord won't answer and the rent near [[LOC_1]] has gone up"))
+        assertEquals("New conversation", AirlockSession.titleFrom("Hi"))
+        assertEquals("Thanks", AirlockSession.titleFrom("thanks"))
     }
 }

@@ -52,9 +52,10 @@ object Mentions {
     private fun isAlnum(cp: Int): Boolean = Js.isL(cp) || Js.isN(cp)
 
     /** Lower-cased letters and digits only; `at[i]` is the original offset of the character that produced unit `i` of `text`. */
-    private class Squeezed(val text: String, val at: IntArray)
+    class Squeezed internal constructor(val text: String, internal val at: IntArray)
 
-    private fun squeeze(s: String): Squeezed {
+    /** Public so a caller checking many values against one text squeezes it once. */
+    fun squeeze(s: String): Squeezed {
         val text = StringBuilder(s.length)
         val at = ArrayList<Int>(s.length)
         var off = 0
@@ -88,9 +89,8 @@ object Mentions {
      * ("4111.1111.1111.1111"), another letter case, line breaks, or an email spelled out. Compared on letters and digits
      * only; a hit must start and end on a word boundary of the original text. Values shorter than 8 are skipped.
      */
-    fun respelledRanges(value: String, text: String): List<TextSpan> = respelledRanges(value, text, squeeze(text))
-
-    private fun respelledRanges(value: String, text: String, hay: Squeezed): List<TextSpan> {
+    fun respelledRanges(value: String, text: String, squeezed: Squeezed? = null): List<TextSpan> {
+        val hay = squeezed ?: squeeze(text)
         val out = ArrayList<TextSpan>()
         val needles = LinkedHashSet<String>()
         needles.add(squeeze(value).text)

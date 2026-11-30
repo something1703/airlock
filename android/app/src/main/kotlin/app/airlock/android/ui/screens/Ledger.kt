@@ -1,5 +1,7 @@
 package app.airlock.android.ui.screens
 
+import app.airlock.android.ui.DisclosureRow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -90,12 +92,24 @@ private fun categoryCount(wire: String, n: Int): String = pluralStringResource(
     n, n,
 )
 
+/**
+ * Receipts (by `seq`) whose sealed text is the same as an earlier receipt's: the same message sent again — for example
+ * "what could Gemini guess?" — not more details (web Ledger.tsx `repeat`, UX-11).
+ */
+internal fun repeatedSeqs(receipts: List<Receipt>): Set<Int> {
+    val seen = HashSet<String>()
+    val out = HashSet<Int>()
+    for (r in receipts.sortedBy { it.seq }) if (!seen.add(r.outboundSha256)) out.add(r.seq)
+    return out
+}
+
 @Composable
 fun LedgerScreen(session: AirlockSession, s: State) {
     val c = LocalAirlock.current
     val haptics = LocalHapticFeedback.current
     val stats = remember(s.receipts) { session.stats(7) }
     val receipts = s.receipts.asReversed()
+    val repeats = remember(s.receipts) { repeatedSeqs(s.receipts) }
     val hero = countUp(stats.sealedDetails)
     var verifyRun by rememberSaveable { mutableIntStateOf(0) }
     val chain = s.chain
@@ -139,7 +153,7 @@ fun LedgerScreen(session: AirlockSession, s: State) {
                 Column {
                     receipts.forEachIndexed { i, r ->
                         val chainIndex = receipts.size - 1 - i
-                        ReceiptRow(r, chainIndex, lit = verifyRun > 0 && chain is ChainVerification.Valid, verifyRun = verifyRun, broken = chain is ChainVerification.Invalid && chain.seq == r.seq)
+                        ReceiptRow(r, chainIndex, repeat = r.seq in repeats, lit = verifyRun > 0 && chain is ChainVerification.Valid, verifyRun = verifyRun, broken = chain is ChainVerification.Invalid && chain.seq == r.seq)
                     }
                 }
             }
@@ -164,7 +178,7 @@ private fun StatLine(n: Int, label: String) {
 private val DATE: DateTimeFormatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
 
 @Composable
-private fun ReceiptRow(r: Receipt, index: Int, lit: Boolean, verifyRun: Int, broken: Boolean) {
+private fun ReceiptRow(r: Receipt, index: Int, repeat: Boolean, lit: Boolean, verifyRun: Int, broken: Boolean) {
     val c = LocalAirlock.current
     val still = reduceMotion()
     var open by rememberSaveable(r.id) { mutableStateOf(false) }
@@ -191,7 +205,7 @@ private fun ReceiptRow(r: Receipt, index: Int, lit: Boolean, verifyRun: Int, bro
     val when_ = runCatching { DATE.format(Instant.parse(r.createdAt).atZone(ZoneId.systemDefault())) }.getOrDefault(r.createdAt)
     val onDevice = r.modelVersion == ON_DEVICE_MODEL
     val model = if (onDevice) stringResource(R.string.ledger_on_device_model) else prettyModel(r.modelVersion)
-    val summary = stringResource(R.string.ledger_row, model, r.outboundChars, when_)
+    val summary = if (repeat) stringResource(R.string.ledger_row_repeat, model, when_) else stringResource(R.string.ledger_row, model, r.outboundChars, when_)
     val a11y = stringResource(R.string.ledger_row_a11y, r.seq, summary)
     val gate = stringResource(if (r.gatePassed) R.string.ledger_gate_ok else R.string.ledger_gate_bypassed)
     Column(
@@ -230,7 +244,14 @@ private fun ReceiptRow(r: Receipt, index: Int, lit: Boolean, verifyRun: Int, bro
                 Text(r.outboundText ?: stringResource(R.string.ledger_not_kept), style = Type.mono, color = c.text)
                 Text("sha256 ${r.outboundSha256}", style = Type.mono, color = c.text2)
                 Text("prev ${r.prevHash.take(16)}… · hash ${r.hash.take(16)}…", style = Type.mono, color = c.text2)
-                Small(stringResource(R.string.ledger_checks, r.gateChecks.joinToString(" "), (r.latencyMs["seal"] ?: 0L).toInt(), (r.latencyMs["network"] ?: 0L).toInt()))
+                val locale = LocalConfiguration.current.locales[0]
+                val sealS = String.format(locale, "%.1f", (r.latencyMs["seal"] ?: 0L) / 1000.0)
+                val netS = String.format(locale, "%.1f", (r.latencyMs["network"] ?: 0L) / 1000.0)
+                Small(if (r.gatePassed) stringResource(R.string.ledger_final_ok, r.gateChecks.size, sealS, netS) else stringResource(R.string.ledger_final_skipped, sealS, netS))
+                // The raw check codes are for the curious.
+                var details by rememberSaveable(r.id) { mutableStateOf(false) }
+                DisclosureRow(details, { details = !details }) { Small(stringResource(R.string.ledger_details), Modifier.weight(1f)) }
+                if (details) Text(stringResource(R.string.ledger_checks_raw, r.gateChecks.joinToString(" ")), style = Type.mono, color = c.text2)
             }
         }
     }
