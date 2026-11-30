@@ -76,12 +76,14 @@ Firebase AI Logic iOS SDK **12.19.0** (the release with the documented `HybridMo
 | Red-team attack (`attack.v1`) | On-device only | same phone-only session | `AirlockSeal/RedTeam.swift` *(next WP)* |
 | Quick tasks on sealed text | On-device first, cloud fallback | `.hybridModel(primary: .systemModel(), secondary: .geminiModel(...))` | `AirlockEngines/ModelPlan.swift`, `FirebaseEngines.swift` (`FirebaseSealedEngine`) |
 | Deep answers on sealed text (streaming) | Cloud first, on-device fallback | `.hybridModel(primary: .geminiModel(...), secondary: .systemModel())`, `streamResponse` | same |
-| Private tools (function calling) | Cloud only | `generativeModel(modelName:tools: [.functionDeclarations])` + `Chat` | `AirlockEngines/ToolAndSearchEngines.swift` (`FirebaseToolEngine`) |
+| Private tools (function calling): today's date, a placeholder's vetted role, free times from EventKit busy ranges or an imported .ics; every call asks the user first, every reply passes `EgressGate.sealToolResult` | Cloud only | `generativeModel(modelName:tools: [.functionDeclarations])` + `startChat()`, `sendMessage` (the SDK never runs a function; the app does, after consent) | `AirlockEngines/ToolAndSearchEngines.swift` (`FirebaseToolEngine.runToolRounds`), loop and consent in `AirlockTools/ToolLoop.swift`, calendar in `App/Services/DeviceCalendar.swift` |
 | Fact check with Google Search | Cloud only | `generativeModel(modelName:tools: [.googleSearch()])` | `AirlockEngines/ToolAndSearchEngines.swift` (`FirebaseSearchEngine`) |
 | Conversation titles from the **sealed** first message (`title.v1`) | On-device only | same phone-only session | `AirlockRoute/ThreadTitler.swift`, called from `App/Features/Session/AirlockSession.swift` |
 | "What could Gemini still guess?" (`infer.v1`) on the sealed text that already left, with a receipt | Cloud only | `generativeModelSession(model: .geminiModel(...))`, `respond` (route `cloudOnly`) | `AirlockRoute/CloudInference.swift`, called from `App/Features/Session/AirlockSession.swift` (`inferGuesses`) |
 | Which model answered | — | `response.rawResponse.modelVersion` | `AirlockCore/Route.swift` (`EngineResult.ranOnDevice`) |
 | Phone model availability | — | `FirebaseAI.SystemLanguageModel.default.availability` | `AirlockEngines/ErrorMapper.swift` |
+
+Sealed-history backup (Firebase Auth anonymous + Firestore, not an AI call) lives in `App/Services/FirestoreSync.swift`; it writes only the documents built by `AirlockSync` from `SealedText` and the model's placeholder text (INV-7).
 
 The iOS/macOS app (`App/`) never calls Firebase AI Logic directly: `App/Services/AppServices.swift` creates `FirebaseEngines` (live) or scripted demo engines (`-demo`, the Demo scheme, or no Firebase config), and `App/Features/Session/AirlockSession.swift` drives `SealPipeline` → `EgressGate` → `AnswerService`.
 

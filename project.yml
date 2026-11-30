@@ -57,7 +57,7 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         TARGETED_DEVICE_FAMILY: "1,2"
-        INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "Airlock reads your calendar on this device only to find free times when you ask it to. Event details never leave your phone."
+        INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "Airlock reads when you are busy, on this device only, to find free times when you allow it. Event names, places and people are never read or sent."
         INFOPLIST_KEY_NSFaceIDUsageDescription: "Face ID protects the names in your Vault."
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Airlock reads text from a photo on your device. The image is never sent."
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
@@ -67,9 +67,11 @@ targets:
         "ENABLE_APP_SANDBOX[sdk=macosx*]": YES
         "ENABLE_OUTGOING_NETWORK_CONNECTIONS[sdk=macosx*]": YES
         "ENABLE_USER_SELECTED_FILES[sdk=macosx*]": readonly
+        # Private tools: read-only calendar access for free/busy times (asked for in Settings, never at launch).
+        "ENABLE_RESOURCE_ACCESS_CALENDARS[sdk=macosx*]": YES
     dependencies:
       - package: AirlockKit
-        products: [AirlockCore, AirlockDetect, AirlockSeal, AirlockRestore, AirlockLedger, AirlockPrompts, AirlockEngines, AirlockEngineMocks, AirlockRoute, AirlockStore]
+        products: [AirlockCore, AirlockDetect, AirlockSeal, AirlockRestore, AirlockLedger, AirlockPrompts, AirlockEngines, AirlockEngineMocks, AirlockRoute, AirlockStore, AirlockProof, AirlockTools, AirlockSync]
       - package: Firebase
         products: [FirebaseCore, FirebaseAppCheck, FirebaseAuth, FirebaseFirestore, FirebaseRemoteConfig, FirebaseFunctions]
     preBuildScripts:

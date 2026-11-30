@@ -20,6 +20,9 @@ let package = Package(
         .library(name: "AirlockEngines", targets: ["AirlockEngines"]),
         .library(name: "AirlockRoute", targets: ["AirlockRoute"]),
         .library(name: "AirlockStore", targets: ["AirlockStore"]),
+        .library(name: "AirlockProof", targets: ["AirlockProof"]),
+        .library(name: "AirlockTools", targets: ["AirlockTools"]),
+        .library(name: "AirlockSync", targets: ["AirlockSync"]),
     ],
     dependencies: [
         .package(url: "https://github.com/firebase/firebase-ios-sdk", exact: "12.19.0")
@@ -45,11 +48,34 @@ let package = Package(
         .target(name: "AirlockLedger", dependencies: ["AirlockCore"]),
         // Human review required (INV-6): on-device encrypted storage for the entity map, Vault and raw captures.
         .target(name: "AirlockStore", dependencies: ["AirlockCore", "AirlockDetect"]),
-        .target(name: "AirlockRoute", dependencies: ["AirlockCore", "AirlockRestore", "AirlockPrompts", "AirlockLedger"]),
+        // Human review required (CODEOWNERS). Private tools: declarations, the consent loop, free/busy maths. No Firebase.
+        .target(name: "AirlockTools", dependencies: ["AirlockCore", "AirlockDetect", "AirlockSeal"]),
+        .target(name: "AirlockRoute", dependencies: ["AirlockCore", "AirlockRestore", "AirlockPrompts", "AirlockLedger", "AirlockTools"]),
         // Human review required (CODEOWNERS). The only module allowed to construct SealedText.
         .target(name: "AirlockSeal", dependencies: ["AirlockCore", "AirlockDetect", "AirlockRestore", "AirlockPrompts"]),
+        // Proof mode ("Is this a scam?"): on-device red flags, sealed claims, the grounded check. No Firebase.
+        .target(
+            name: "AirlockProof",
+            dependencies: ["AirlockCore", "AirlockDetect", "AirlockSeal", "AirlockRestore", "AirlockPrompts", "AirlockLedger"]),
 
+        // Sealed-history backup documents (INV-7). Pure: the Firestore service that writes them lives in the app.
+        .target(name: "AirlockSync", dependencies: ["AirlockCore"]),
         .testTarget(name: "AirlockCoreTests", dependencies: ["AirlockCore"]),
+        .testTarget(
+            name: "AirlockSyncTests",
+            dependencies: [
+                "AirlockSync", "AirlockCore", "AirlockDetect", "AirlockSeal", "AirlockPrompts", "AirlockEngineMocks", "AirlockRoute", "AirlockLedger",
+                "AirlockRestore",
+            ]),
+        .testTarget(
+            name: "AirlockToolsTests",
+            dependencies: [
+                "AirlockTools", "AirlockCore", "AirlockDetect", "AirlockSeal", "AirlockPrompts", "AirlockEngineMocks", "AirlockRoute", "AirlockLedger",
+                "AirlockRestore",
+            ]),
+        .testTarget(
+            name: "AirlockProofTests",
+            dependencies: ["AirlockProof", "AirlockCore", "AirlockDetect", "AirlockSeal", "AirlockPrompts", "AirlockLedger", "AirlockEngineMocks"]),
         .testTarget(name: "AirlockDetectTests", dependencies: ["AirlockDetect", "AirlockCore", "AirlockPrompts", "AirlockEngineMocks"]),
         .testTarget(
             name: "AirlockRouteTests",

@@ -49,6 +49,60 @@ struct FirebaseToolEngine: ToolCapableEngine {
         }
     }
 
+    /// A hard stop in case a caller never says `final` (the caller's own limit is `tool_max_rounds`).
+    static let maxRounds = 8
+
+    func runToolRounds(
+        _ sealed: SealedText, task: TaskSpec, history: SealedHistory?, tools: [ToolSpec], quality: AnswerQuality,
+        round: @escaping ToolRoundHandler
+    ) async throws(EngineError) -> EngineResult {
+        let instructions: String
+        let turn: String
+        do {
+            instructions = try engines.prompts.template("cloud-system.v2") + "\n\n" + engines.prompts.template("tools-addendum.v1")
+            turn = try engines.prompts.cloudUserTurn(sealed, task: task, history: history)
+        } catch {
+            throw .other(code: "prompt")
+        }
+        // `Chat` never runs a function by itself (API-NOTES §8): calls come back as `functionCalls` and only
+        // the replies built here are sent. No FoundationModels tool is ever registered, so nothing auto-runs.
+        let model = engines.ai.generativeModel(
+            modelName: quality == .best ? engines.config.modelCloudMax : engines.config.modelCloudDeep,
+            generationConfig: GenerationConfig(maxOutputTokens: task.maxOutputTokens),
+            tools: [.functionDeclarations(tools.map(Self.declaration))],
+            toolConfig: ToolConfig(functionCallingConfig: .auto()),
+            systemInstruction: ModelContent(role: "system", parts: instructions))
+        let clock = ContinuousClock()
+        let start = clock.now
+        let chat = model.startChat()
+        var response: GenerateContentResponse
+        do {
+            response = try await FirebaseEngines.withRetry { () async throws(EngineError) -> GenerateContentResponse in
+                do { return try await chat.sendMessage(turn) } catch { throw ErrorMapper.map(error) }
+            }
+        } catch {
+            throw error
+        }
+        var rounds = 0
+        while !response.functionCalls.isEmpty, rounds < Self.maxRounds {
+            rounds += 1
+            let calls = response.functionCalls
+            let (replies, final) = await round(calls.map { ToolCall(id: $0.functionId, name: $0.name, argumentsJSON: Self.json($0.args)) })
+            var parts: [any Part] = []
+            for (i, call) in calls.enumerated() {
+                parts.append(
+                    FunctionResponsePart(name: call.name, response: Self.payload(i < replies.count ? replies[i] : .unavailable), functionId: call.functionId))
+            }
+            do {
+                response = try await chat.sendMessage([ModelContent(role: "function", parts: parts)])
+            } catch {
+                throw ErrorMapper.map(error)
+            }
+            if final { break }
+        }
+        return EngineResult(text: response.text ?? "", modelVersion: response.modelVersion ?? "", latency: clock.now - start)
+    }
+
     static func declaration(_ spec: ToolSpec) -> FunctionDeclaration {
         var params: [String: Schema] = [:]
         for p in spec.parameters {
@@ -128,13 +182,16 @@ struct FirebaseSearchEngine: SearchGroundedEngine {
                 do { return try await model.generateContent(turn) } catch { throw ErrorMapper.map(error) }
             }
             let grounding = response.candidates.first?.groundingMetadata
-            let sources = (grounding?.groundingChunks ?? []).compactMap { chunk -> GroundingSource? in
+            let sources = (grounding?.groundingChunks ?? []).enumerated().compactMap { i, chunk -> GroundingSource? in
                 guard let uri = chunk.web?.uri else { return nil }
-                return GroundingSource(title: chunk.web?.title, uri: uri)
+                return GroundingSource(title: chunk.web?.title, uri: uri, chunkIndex: i)
+            }
+            let supports = (grounding?.groundingSupports ?? []).map {
+                GroundingSupport(text: $0.segment.text, chunkIndices: $0.groundingChunkIndices)
             }
             return GroundedResult(
                 result: EngineResult(text: response.text ?? "", modelVersion: response.modelVersion, latency: clock.now - start),
-                sources: sources, searchQueries: grounding?.webSearchQueries ?? [],
+                sources: sources, supports: supports, searchQueries: grounding?.webSearchQueries ?? [],
                 searchEntryPointHTML: grounding?.searchEntryPoint?.renderedContent)
         } catch {
             throw error
