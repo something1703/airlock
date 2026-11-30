@@ -330,6 +330,8 @@ input.field, select.field { border: 1px solid var(--stroke); border-radius: 12px
 
 .advice-note { margin-top: 8px; color: var(--text-2); }
 
+.ev-sample > summary { cursor: pointer; }
+
 /* ---------- Ledger ---------- */
 .chain-row { transition: background-color 400ms; }
 .chain-row.lit { animation: lit 900ms var(--ease-out) both; animation-delay: calc(var(--i, 0) * 120ms); }
