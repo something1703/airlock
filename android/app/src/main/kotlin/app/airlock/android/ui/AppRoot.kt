@@ -80,6 +80,7 @@ import app.airlock.android.ui.screens.AskScreen
 import app.airlock.android.ui.screens.EvidenceScreen
 import app.airlock.android.ui.screens.LedgerScreen
 import app.airlock.android.ui.screens.Onboarding
+import app.airlock.android.ui.screens.ProofScreen
 import app.airlock.android.ui.screens.ReviewScreen
 import app.airlock.android.ui.screens.SettingsScreen
 import app.airlock.android.ui.screens.ThreadScreen
@@ -90,6 +91,7 @@ import kotlinx.coroutines.launch
 
 private val NAV = listOf(
     Triple(Screen.ASK, R.string.nav_ask, AirlockIcons.Ask),
+    Triple(Screen.PROOF, R.string.nav_proof, AirlockIcons.Proof),
     Triple(Screen.LEDGER, R.string.nav_ledger, AirlockIcons.Ledger),
     Triple(Screen.VAULT, R.string.nav_vault, AirlockIcons.Vault),
     Triple(Screen.SETTINGS, R.string.nav_settings, AirlockIcons.Settings),
@@ -148,6 +150,7 @@ fun AppRoot(session: AirlockSession) {
                             Screen.ASK -> AskScreen(session, s)
                             Screen.REVIEW -> ReviewScreen(session, s)
                             Screen.THREAD -> ThreadScreen(session, s, scroll)
+                            Screen.PROOF -> ProofScreen(session, s)
                             Screen.LEDGER -> LedgerScreen(session, s)
                             Screen.VAULT -> VaultScreen(session, s)
                             Screen.SETTINGS -> SettingsScreen(session, s)
@@ -174,7 +177,8 @@ fun AppRoot(session: AirlockSession) {
                 Screen.EVIDENCE -> Screen.SETTINGS
                 else -> s.screen
             }
-            BottomBar(tab) { session.go(it) }
+            // Proof can be switched off in Remote Config (`feature_proof`); its tab goes with it.
+            BottomBar(tab, if (session.services.config.proofEnabled) NAV else NAV.filter { it.first != Screen.PROOF }) { session.go(it) }
         }
     }
 }
@@ -194,7 +198,7 @@ private fun ScreenScroll(scroll: ScrollState, extraBottom: Dp = 0.dp, content: @
 }
 
 @Composable
-private fun BottomBar(active: Screen, onSelect: (Screen) -> Unit) {
+private fun BottomBar(active: Screen, nav: List<Triple<Screen, Int, androidx.compose.ui.graphics.vector.ImageVector>>, onSelect: (Screen) -> Unit) {
     val c = LocalAirlock.current
     val navA11y = stringResource(R.string.nav_main)
     Column(
@@ -206,13 +210,13 @@ private fun BottomBar(active: Screen, onSelect: (Screen) -> Unit) {
             .semantics { contentDescription = navA11y },
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
-            val itemW = maxWidth / NAV.size
-            val index = NAV.indexOfFirst { it.first == active }.coerceAtLeast(0)
+            val itemW = maxWidth / nav.size
+            val index = nav.indexOfFirst { it.first == active }.coerceAtLeast(0)
             val x by animateDpAsState(itemW * index, tween(if (reduceMotion()) 0 else 320, easing = EaseOutExpo), label = "indicator")
             // A pill that slides between items (web: the nav indicator).
             Box(Modifier.offset(x = x + (itemW - 64.dp) / 2, y = 6.dp).size(width = 64.dp, height = 30.dp).clip(CircleShape).background(c.sealTint))
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                NAV.forEach { (screen, label, icon) ->
+                nav.forEach { (screen, label, icon) ->
                     val on = screen == active
                     val tint by animateColorAsState(if (on) c.seal else c.text2, tween(280), label = "navTint")
                     val text = stringResource(label)

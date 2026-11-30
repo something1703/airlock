@@ -5,7 +5,7 @@ import Foundation
 /// Preview fixtures: an in-memory session on demo engines with fictional data only.
 @MainActor
 enum PreviewSession {
-    enum Scenario { case empty, seeded, review, rulesOnly, thread, ledger, guess, scrub }
+    enum Scenario { case empty, seeded, review, rulesOnly, thread, ledger, guess, scrub, proofConfirm, proofVerdict }
 
     static let vault = [
         VaultEntry(id: "v-me", canonical: "Maya Chen", aliases: ["Maya"], category: .person, roleHint: "me", isUser: true),
@@ -37,6 +37,10 @@ enum PreviewSession {
                 await session.startReview(AirlockSession.sample, task: .reply)
                 await session.copySealedVersion()
                 if let id = session.threads.first?.id { await session.restorePasted(id, text: AirlockSession.samplePasted) }
+            case .proofConfirm: await session.startProof(ProofSamples.all[0].message)
+            case .proofVerdict:
+                await session.startProof(ProofSamples.all[0].message)
+                await session.confirmProof(send: true)
             default: break
             }
         }

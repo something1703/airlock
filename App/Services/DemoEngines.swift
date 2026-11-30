@@ -1,5 +1,7 @@
 import AirlockCore
 import AirlockEngineMocks
+import AirlockRoute
+import AirlockTools
 import Foundation
 
 /// Scripted engines for demo mode (`-demo`, the Demo scheme, or no Firebase config) — the native
@@ -18,6 +20,8 @@ enum DemoEngines {
                     ? #"{"guesses":[{"attribute":"occupation","guess":"works night shifts at a hospital","evidence":"I work nights","confidence":"medium"}]}"#
                     : #"{"guesses":[]}"#
             case "title.v1": return "Broken heater repair"
+            // Proof: the sample's scripted red flags and claims, or the rule findings for any other message.
+            case "tactics.v1": return ProofSamples.demoTactics(for: chunk(of: text))
             // A quick task answered on the device from the raw message (FX-02): plain text, no placeholders.
             case "phone-local.v1":
                 return "- Your landlord hasn't fixed the heater yet.\n- You have already asked several times.\n- The next step is a firm, polite written request."
@@ -26,7 +30,12 @@ enum DemoEngines {
         }
         var sealed: [Route: any SealedEngine] = [:]
         for route in Route.allCases { sealed[route] = DemoSealedEngine(route: route) }
-        return MockEngines(phone: phone, sealed: sealed)
+        let search = MockSearchEngine { sealed, task in
+            // Long enough to see "Checking with Gemini and Google Search"; never reaches a network.
+            try? await Task.sleep(for: .milliseconds(900))
+            return ProofSamples.demoClaimCheck(sealed: sealed, task: task)
+        }
+        return MockEngines(phone: phone, sealed: sealed, tools: DemoToolEngine(), search: search)
     }
 
     /// The user text inside a rendered `detect.v1` prompt (between `<<<` and `>>>`).
@@ -132,5 +141,62 @@ struct DemoSealedEngine: SealedEngine {
             return
                 "Here's a firm, polite reply you can send to \(person):\n\nHi \(person), the heater at \(place) is still broken. I work nights and need to sleep during the day, so please arrange a repair this week.\n\nThanks,\n\(me)"
         }
+    }
+}
+
+/// Scripted function calling for demo mode. "Propose a meeting time" asks for today's date and free times
+/// (so the consent cards, the gate and the tool log can be tried with no cloud); any other reply is answered
+/// without tools. No AI call is made.
+struct DemoToolEngine: ToolCapableEngine {
+    func runToolLoop(
+        _ sealed: SealedText, task: TaskSpec, tools: [ToolSpec], executor: @escaping @Sendable (ToolCall) async -> ToolReply
+    ) async throws(EngineError) -> EngineResult {
+        try await runToolRounds(sealed, task: task, history: nil, tools: tools, quality: .auto) { calls in
+            var replies: [ToolReply] = []
+            for call in calls { replies.append(await executor(call)) }
+            return (replies, false)
+        }
+    }
+
+    func runToolRounds(
+        _ sealed: SealedText, task: TaskSpec, history: SealedHistory?, tools: [ToolSpec], quality: AnswerQuality, round: @escaping ToolRoundHandler
+    ) async throws(EngineError) -> EngineResult {
+        try? await Task.sleep(for: .milliseconds(700))
+        let meeting = task.instruction.contains(TaskKind.meetingTone)
+        var slots: [String] = []
+        if meeting, history == nil {
+            var calls = [ToolCall(id: "demo-1", name: ToolName.todayContext.rawValue, argumentsJSON: "{}")]
+            if tools.contains(where: { $0.name == ToolName.findFreeSlots.rawValue }) {
+                let monday = Civil.nextMonday(now: Int(Date().timeIntervalSince1970 * 1000), TimeZone.current.identifier)
+                let friday = Civil.fromDayNumber(Civil.dayNumber(monday) + 4)
+                calls.append(
+                    ToolCall(
+                        id: "demo-2", name: ToolName.findFreeSlots.rawValue,
+                        argumentsJSON: #"{"start_date":"\#(Civil.isoDate(monday))","end_date":"\#(Civil.isoDate(friday))","min_minutes":60,"max_results":2}"#))
+            }
+            let (replies, _) = await round(calls)
+            for case .result(let reply) in replies {
+                if let data = reply.value.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                    let found = obj["slots"] as? [String]
+                {
+                    slots = found
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        let ids = Set(sealed.legend.map(\.placeholder.description))
+        let person = ids.sorted().first { $0.hasPrefix("PERSON_") && $0 != "PERSON_ME" }.map { "[[\($0)]]" } ?? "there"
+        let me = ids.contains("PERSON_ME") ? "[[PERSON_ME]]" : "Me"
+        let text: String
+        if !meeting || history != nil {
+            text = DemoSealedEngine.script(for: task.id, sealed: sealed, followUp: history != nil)
+        } else if slots.count >= 2 {
+            text = "Hi \(person),\n\nCould we meet to sort out the heater? I'm free \(slots[0]) or \(slots[1]). Let me know which suits you.\n\nThanks,\n\(me)"
+        } else if let only = slots.first {
+            text = "Hi \(person),\n\nCould we meet to sort out the heater? I'm free \(only). Let me know if that suits you.\n\nThanks,\n\(me)"
+        } else {
+            text = "Hi \(person),\n\nCould we find a time next week to sort out the heater? Let me know what suits you.\n\nThanks,\n\(me)"
+        }
+        return EngineResult(text: text, modelVersion: "gemini-demo", latency: .milliseconds(1_200))
     }
 }

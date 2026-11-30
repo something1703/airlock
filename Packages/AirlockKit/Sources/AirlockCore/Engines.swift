@@ -195,21 +195,49 @@ public enum ToolReply: Sendable, Hashable {
     case unavailable
 }
 
+/// Answers one model turn's function calls: one reply per call, in the same order. `final == true` tells the
+/// engine that the model must answer after these replies (no further tool rounds are run).
+public typealias ToolRoundHandler = @Sendable (_ calls: [ToolCall]) async -> (replies: [ToolReply], final: Bool)
+
 /// Cloud function calling with private tools.
+///
+/// Guarantees: cloud-only; the engine never runs a tool itself — every call comes back to the caller, which
+/// asks the user and gate-seals the reply (INV-5); a reply can only be a `ToolReply`.
 public protocol ToolCapableEngine: Sendable {
     func runToolLoop(
         _ sealed: SealedText, task: TaskSpec, tools: [ToolSpec],
         executor: @escaping @Sendable (ToolCall) async -> ToolReply
     ) async throws(EngineError) -> EngineResult
+
+    /// One sealed request (with its sealed history) answered with tools, a whole round of calls at a time, so the
+    /// caller can show parallel consent cards and enforce `tool_max_rounds`.
+    func runToolRounds(
+        _ sealed: SealedText, task: TaskSpec, history: SealedHistory?, tools: [ToolSpec], quality: AnswerQuality,
+        round: @escaping ToolRoundHandler
+    ) async throws(EngineError) -> EngineResult
 }
 
-/// A web source used by Google Search grounding.
+/// A web source used by Google Search grounding (`groundingMetadata.groundingChunks[i].web`).
 public struct GroundingSource: Sendable, Hashable {
     public let title: String?
     public let uri: String
-    public init(title: String?, uri: String) {
+    /// Index into the response's grounding chunks (what `GroundingSupport.chunkIndices` refer to).
+    public let chunkIndex: Int
+    public init(title: String?, uri: String, chunkIndex: Int = 0) {
         self.title = title
         self.uri = uri
+        self.chunkIndex = chunkIndex
+    }
+}
+
+/// A piece of the answer text and the chunks that support it (`groundingMetadata.groundingSupports`).
+/// The SDK's segment offsets are UTF-8 bytes, so Airlock matches the segment's text instead.
+public struct GroundingSupport: Sendable, Hashable {
+    public let text: String
+    public let chunkIndices: [Int]
+    public init(text: String, chunkIndices: [Int]) {
+        self.text = text
+        self.chunkIndices = chunkIndices
     }
 }
 
@@ -217,13 +245,19 @@ public struct GroundingSource: Sendable, Hashable {
 public struct GroundedResult: Sendable, Hashable {
     public let result: EngineResult
     public let sources: [GroundingSource]
+    /// Which parts of the answer each source supports (inline citations).
+    public let supports: [GroundingSupport]
     public let searchQueries: [String]
     /// Google's rendered search-suggestion chip HTML — must be displayed as provided.
     public let searchEntryPointHTML: String?
 
-    public init(result: EngineResult, sources: [GroundingSource], searchQueries: [String], searchEntryPointHTML: String?) {
+    public init(
+        result: EngineResult, sources: [GroundingSource], supports: [GroundingSupport] = [], searchQueries: [String],
+        searchEntryPointHTML: String?
+    ) {
         self.result = result
         self.sources = sources
+        self.supports = supports
         self.searchQueries = searchQueries
         self.searchEntryPointHTML = searchEntryPointHTML
     }

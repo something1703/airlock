@@ -200,7 +200,7 @@ public struct Sealer: Sendable {
     ]
 
     /// "the writer's landlord" → "the user's landlord"; "my landlord" → "the user's landlord"; "me" → "the user".
-    static func rewriteRole(_ raw: String) -> String {
+    package static func rewriteRole(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
         let lower = s.lowercased()
         if ["me", "myself", "self", "the writer", "writer", "i", "the user"].contains(lower) { return "the user" }

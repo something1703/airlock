@@ -9,6 +9,7 @@ import app.airlock.core.EngineProvider
 import app.airlock.core.PatternDetector
 import app.airlock.core.PhoneAvailability
 import app.airlock.core.PromptLibrary
+import app.airlock.core.ToolName
 import kotlinx.coroutines.flow.Flow
 
 /** Which engines are behind the UI. */
@@ -24,7 +25,13 @@ enum class AppMode {
 enum class DemoReason { REQUESTED, NO_FIREBASE }
 
 /** User preferences (not sensitive; kept outside the encrypted store). */
-data class Prefs(val dial: DialPreset = DialPreset.BALANCED, val preference: AnswerPreference = AnswerPreference.AUTO, val onboarded: Boolean = false)
+data class Prefs(
+    val dial: DialPreset = DialPreset.BALANCED, val preference: AnswerPreference = AnswerPreference.AUTO, val onboarded: Boolean = false,
+    /** Back up sealed history (only turns that already went to Gemini) to Firestore. */
+    val backup: Boolean = true,
+    /** Private tools the user chose "Always allow" for (no consent card). */
+    val toolsAlwaysAllow: Set<ToolName> = emptySet(),
+)
 
 /** Where [Prefs] live. */
 interface PrefsStore {
@@ -55,4 +62,8 @@ class Services(
     val download: (() -> Flow<DownloadEvent>)? = null,
     /** Loads Gemini Nano before the first seal (live only). */
     val warmUp: (suspend () -> Unit)? = null,
+    /** Whether the phone reports a connection (Proof and private tools never start a cloud step when offline). */
+    val online: () -> Boolean = { true },
+    /** Sealed-history backup (Firestore live, in memory in demo; null when it is off, so Settings hides the switch). */
+    val sync: app.airlock.core.SealedSync? = null,
 )

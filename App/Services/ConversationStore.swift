@@ -1,5 +1,6 @@
 import AirlockCore
 import AirlockStore
+import AirlockTools
 import Foundation
 
 /// A sealed turn as saved: the draft text and legend that passed the gate, plus the user's
@@ -22,6 +23,8 @@ struct StoredOutcome: Codable, Sendable, Hashable {
     let receiptID: String?
     /// FX-02: written on the device from the raw message; shown as it is, never restored, sent or backed up.
     var local: Bool?
+    /// F-23: private tool calls made for this answer (gate-checked JSON only).
+    var tools: [ToolActivity]?
 }
 
 enum StoredTurn: Codable, Sendable {
@@ -73,6 +76,19 @@ actor ConversationStore {
 
     func receipts() -> [Receipt] {
         (try? store.readJSON([Receipt].self, name: "receipts")) ?? []
+    }
+
+    /// The imported calendar: busy blocks only (never titles, places or people).
+    func saveCalendar(_ calendar: StoredCalendar) throws(StoreError) {
+        try store.writeJSON(calendar, name: "calendar")
+    }
+
+    func calendar() -> StoredCalendar? {
+        try? store.readJSON(StoredCalendar.self, name: "calendar")
+    }
+
+    func deleteCalendar() throws(StoreError) {
+        try store.delete(name: "calendar")
     }
 
     func deleteAll() throws(StoreError) {

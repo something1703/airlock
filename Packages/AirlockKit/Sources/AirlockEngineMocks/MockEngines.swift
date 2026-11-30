@@ -99,13 +99,43 @@ public final class MockToolEngine: ToolCapableEngine, Sendable {
     public typealias Finish = @Sendable (_ replies: [ToolReply]) -> String
 
     private let calls: [ToolCall]
+    private let rounds: [[ToolCall]]
     private let finish: Finish
     private let log = CallLog<ToolReply>()
+    private let requests = CallLog<(sealed: SealedText, history: SealedHistory?)>()
 
     public init(calls: [ToolCall], finish: @escaping Finish) {
         self.calls = calls
+        self.rounds = calls.map { [$0] }
         self.finish = finish
     }
+
+    /// Scripted rounds of (possibly parallel) calls for `runToolRounds`.
+    public init(rounds: [[ToolCall]], finish: @escaping Finish) {
+        self.calls = rounds.flatMap { $0 }
+        self.rounds = rounds
+        self.finish = finish
+    }
+
+    public func runToolRounds(
+        _ sealed: SealedText, task: TaskSpec, history: SealedHistory?, tools: [ToolSpec], quality: AnswerQuality,
+        round: @escaping ToolRoundHandler
+    ) async throws(EngineError) -> EngineResult {
+        requests.append((sealed, history))
+        var replies: [ToolReply] = []
+        for calls in rounds {
+            let (answers, final) = await round(calls)
+            for r in answers {
+                log.append(r)
+                replies.append(r)
+            }
+            if final { break }
+        }
+        return EngineResult(text: finish(replies), modelVersion: "mock-gemini", latency: .milliseconds(1))
+    }
+
+    /// Every sealed request `runToolRounds` received.
+    public var received: [(sealed: SealedText, history: SealedHistory?)] { requests.all }
 
     public func runToolLoop(
         _ sealed: SealedText, task: TaskSpec, tools: [ToolSpec], executor: @escaping @Sendable (ToolCall) async -> ToolReply
@@ -122,21 +152,34 @@ public final class MockToolEngine: ToolCapableEngine, Sendable {
     public var replies: [ToolReply] { log.all }
 }
 
-/// Scripted Search-grounded engine.
+/// Scripted Search-grounded engine. Records every `SealedText` and task it receives.
 public final class MockSearchEngine: SearchGroundedEngine, Sendable {
-    private let answer: String
-    private let sources: [GroundingSource]
+    public typealias Handler = @Sendable (_ sealed: SealedText, _ task: TaskSpec) async throws(EngineError) -> GroundedResult
 
-    public init(answer: String, sources: [GroundingSource] = []) {
-        self.answer = answer
-        self.sources = sources
+    private let handler: Handler
+    private let log = CallLog<(sealed: SealedText, task: TaskSpec)>()
+
+    public init(handler: @escaping Handler) {
+        self.handler = handler
+    }
+
+    public convenience init(
+        answer: String, sources: [GroundingSource] = [], supports: [GroundingSupport] = [], searchEntryPointHTML: String? = nil
+    ) {
+        self.init { _, _ in
+            GroundedResult(
+                result: EngineResult(text: answer, modelVersion: "mock-gemini", latency: .milliseconds(1)), sources: sources,
+                supports: supports, searchQueries: [], searchEntryPointHTML: searchEntryPointHTML)
+        }
     }
 
     public func respond(_ sealed: SealedText, task: TaskSpec) async throws(EngineError) -> GroundedResult {
-        GroundedResult(
-            result: EngineResult(text: answer, modelVersion: "mock-gemini", latency: .milliseconds(1)), sources: sources,
-            searchQueries: [], searchEntryPointHTML: nil)
+        log.append((sealed, task))
+        return try await handler(sealed, task)
     }
+
+    /// Everything that reached this engine, in call order.
+    public var received: [(sealed: SealedText, task: TaskSpec)] { log.all }
 }
 
 /// A complete mock `EngineProvider`.

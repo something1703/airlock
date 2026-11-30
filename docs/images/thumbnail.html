@@ -1,0 +1,52 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 1500px; height: 1000px; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(1200px 700px at 78% 30%, #10302a 0%, rgba(16,48,42,0) 60%), #0b111c;
+    color: #eef2f8; position: relative; overflow: hidden;
+  }
+  .brand { position: absolute; left: 96px; top: 88px; display: flex; align-items: center; gap: 22px; }
+  .brand span { font-size: 46px; font-weight: 800; letter-spacing: -0.5px; }
+  h1 { position: absolute; left: 96px; top: 200px; margin: 0; width: 760px; font-size: 76px; line-height: 1.05; font-weight: 850; letter-spacing: -2px; }
+  h1 em { font-style: normal; color: #2bd9a6; }
+  .sub { position: absolute; left: 96px; top: 470px; width: 640px; font-size: 30px; line-height: 1.4; color: #a3aec2; }
+  .flow { position: absolute; left: 96px; right: 96px; bottom: 96px; display: grid; grid-template-columns: 1fr 120px 1fr; align-items: center; gap: 0; }
+  .card { background: #141c2b; border: 2px solid #24304a; border-radius: 26px; padding: 30px 34px; font-size: 29px; line-height: 1.7; }
+  .label { font-size: 19px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: #a3aec2; margin-bottom: 10px; display: flex; align-items: center; gap: 10px; }
+  .label.cloud { color: #6e97ff; }
+  .raw { color: #eef2f8; background: rgba(255,192,98,0.16); border-radius: 8px; padding: 0 6px; }
+  .chip { display: inline-block; font-size: 24px; font-weight: 750; padding: 0 12px; border-radius: 10px; line-height: 40px; vertical-align: 2px; }
+  .person { background: #123a30; color: #2bd9a6; }
+  .place { background: #17264a; color: #6e97ff; }
+  .contact { background: #20204a; color: #9c9cff; }
+  .door { display: flex; justify-content: center; }
+  .seal-art { position: absolute; right: 120px; top: 120px; opacity: 0.95; }
+</style></head>
+<body>
+  <div class="brand">
+    <svg width="66" height="66" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0b111c" stroke="#24304a" stroke-width="2"/><path d="M30 14a18 18 0 0 0 0 36" fill="none" stroke="#2bd9a6" stroke-width="6" stroke-linecap="round"/><path d="M34 14a18 18 0 0 1 0 36" fill="none" stroke="#2bd9a6" stroke-width="6" stroke-linecap="round"/></svg>
+    <span>Airlock</span>
+  </div>
+  <svg class="seal-art" width="420" height="420" viewBox="0 0 64 64">
+    <path d="M29 10a22 22 0 0 0 0 44" fill="none" stroke="#2bd9a6" stroke-width="5" stroke-linecap="round" opacity="0.9"/>
+    <path d="M35 10a22 22 0 0 1 0 44" fill="none" stroke="#2bd9a6" stroke-width="5" stroke-linecap="round" opacity="0.9"/>
+    <path d="M32 18v28" stroke="#eef2f8" stroke-width="1.2" stroke-dasharray="2 3" opacity="0.5"/>
+  </svg>
+  <h1>Ask Gemini.<br><em>Keep who you are.</em></h1>
+  <div class="sub">A model on your device seals names, places and numbers. Gemini answers the sealed version. Your phone puts the real details back.</div>
+  <div class="flow">
+    <div class="card">
+      <div class="label">On your device</div>
+      Hi <span class="raw">Raj</span>, the heater at <span class="raw">14 Elm St</span> is broken. Call me on <span class="raw">312-555-0147</span>.
+    </div>
+    <div class="door">
+      <svg width="78" height="78" viewBox="0 0 64 64"><path d="M14 32h30" stroke="#2bd9a6" stroke-width="5" stroke-linecap="round"/><path d="M36 22l12 10-12 10" fill="none" stroke="#2bd9a6" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+    <div class="card">
+      <div class="label cloud">What Gemini sees</div>
+      Hi <span class="chip person">Person 1</span>, the heater at <span class="chip place">Place 1</span> is broken. Call me on <span class="chip contact">Contact 1</span>.
+    </div>
+  </div>
+</body></html>

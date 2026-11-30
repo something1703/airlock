@@ -9,6 +9,8 @@ import app.airlock.android.engines.FirebaseEngines
 import app.airlock.android.store.AirlockStores
 import app.airlock.android.store.AndroidKeystoreKeyProvider
 import app.airlock.android.store.EncryptedStore
+import app.airlock.android.sync.FirestoreSync
+import app.airlock.android.sync.MemorySync
 import app.airlock.core.AnswerPreference
 import app.airlock.core.DialPreset
 import app.airlock.core.PatternDetector
@@ -48,6 +50,7 @@ object ServiceFactory {
                 config, PromptLibrary(config.promptOverridesJson), PatternDetector(disabled = config.disabledPatternPacks), DemoEngines.provider(),
                 stores, prefs, AppMode.DEMO, if (demoRequested) DemoReason.REQUESTED else DemoReason.NO_FIREBASE,
                 availability = { PhoneAvailability.AVAILABLE },
+                sync = if (config.syncEnabled) MemorySync() else null,
             )
         }
         val config = AppConfig(loadRemoteConfig())
@@ -58,6 +61,8 @@ object ServiceFactory {
             availability = { engines.phone.availability() },
             download = { engines.caller.download() },
             warmUp = { engines.caller.warmUp() },
+            online = { isOnline(app) },
+            sync = if (config.syncEnabled) FirestoreSync(FirebaseApp.getInstance()) else null,
         )
     }
 
@@ -93,11 +98,14 @@ class SharedPrefsStore(ctx: Context, file: String) : PrefsStore {
             dial = DialPreset.entries.firstOrNull { it.wire == sp.getString("dial", null) } ?: DialPreset.BALANCED,
             preference = AnswerPreference.entries.firstOrNull { it.wire == sp.getString("preference", null) } ?: AnswerPreference.AUTO,
             onboarded = sp.getBoolean("onboarded", false),
+            backup = sp.getBoolean("backup", true),
+            toolsAlwaysAllow = sp.getStringSet("toolsAlwaysAllow", emptySet()).orEmpty().mapNotNullTo(LinkedHashSet()) { app.airlock.core.ToolName.fromWire(it) },
         )
     }
 
     override fun save(p: Prefs) {
-        sp.edit().putString("dial", p.dial.wire).putString("preference", p.preference.wire).putBoolean("onboarded", p.onboarded).apply()
+        sp.edit().putString("dial", p.dial.wire).putString("preference", p.preference.wire).putBoolean("onboarded", p.onboarded)
+            .putBoolean("backup", p.backup).putStringSet("toolsAlwaysAllow", p.toolsAlwaysAllow.mapTo(HashSet()) { it.wire }).apply()
     }
 
     override fun clear() {

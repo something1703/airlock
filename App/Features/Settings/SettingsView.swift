@@ -56,6 +56,8 @@ struct SettingsView: View {
             }
             .card()
             .enter()
+            PrivateToolsCard(session: session).enter(1)
+            if session.backupAvailable { backupCard.enter(1) }
             about.id("about").enter(1)
             evidenceLink.enter(2)
             VStack(alignment: .leading, spacing: 8) {
@@ -72,7 +74,7 @@ struct SettingsView: View {
             .enter(3)
             VStack(alignment: .leading, spacing: 10) {
                 Text("Delete everything").font(.headline).foregroundStyle(Palette.text)
-                Text("Removes your Vault, conversations, receipts and the encryption key from this device.").font(.footnote).foregroundStyle(Palette.text2)
+                Text("Removes your Vault, conversations, receipts and the encryption key from this device, and the backed-up sealed history.").font(.footnote).foregroundStyle(Palette.text2)
                 if confirm {
                     HStack {
                         Button("Yes, delete everything") { Task { await session.deleteEverything() } }.buttonStyle(.danger)
@@ -88,6 +90,25 @@ struct SettingsView: View {
         .navigationTitle(Text("Settings"))
         .hidesNavigationBarOnPhone()
         .navigationDestination(isPresented: $showEvidence) { EvidenceView(evidence: session.evidence) }
+    }
+
+    /// F-52: sealed-history backup. On by default; only what Gemini already saw is copied.
+    private var backupCard: some View {
+        Toggle(isOn: Binding(get: { session.prefs.backup }, set: { session.setBackup($0) })) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Back up sealed history").font(.headline).foregroundStyle(Palette.text)
+                Text(
+                    "Only the sealed version of requests that already went to Gemini is backed up: placeholders and receipts, exactly what Gemini saw. Real names, your original words and on-device answers never leave this device."
+                )
+                .font(.footnote).foregroundStyle(Palette.text2).fixedSize(horizontal: false, vertical: true)
+                if session.services.mode.isDemo {
+                    Text("Demo mode: nothing is uploaded.").font(.footnote).foregroundStyle(Palette.text2)
+                }
+            }
+        }
+        .tint(Palette.seal)
+        .card()
+        .accessibilityHint(Text("Turning this off stops new backups. Delete everything also removes the backed-up copy."))
     }
 
     /// "How Airlock is tested": opens the AirlockBench results (web Settings `.ev-link`).

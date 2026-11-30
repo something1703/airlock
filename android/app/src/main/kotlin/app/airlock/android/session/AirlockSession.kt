@@ -2,6 +2,7 @@
 // `state` and calls these methods; nothing here touches a view.
 package app.airlock.android.session
 
+import app.airlock.android.BuildConfig
 import app.airlock.android.engines.DownloadEvent
 import app.airlock.android.store.StoredOutcome
 import app.airlock.android.store.StoredSealed
@@ -28,11 +29,19 @@ import app.airlock.core.EngineErrorCode
 import app.airlock.core.EntityMap
 import app.airlock.core.GateBlocked
 import app.airlock.core.GateHit
+import app.airlock.core.Infer
+import app.airlock.core.InferResult
+import app.airlock.core.Inference
 import app.airlock.core.LedgerStats
 import app.airlock.core.PhoneAvailability
 import app.airlock.core.PhonePrompt
 import app.airlock.core.PlaceholderId
 import app.airlock.core.PrivacyCategory
+import app.airlock.core.Proof
+import app.airlock.core.ProofDeps
+import app.airlock.core.ProofMode
+import app.airlock.core.ProofResult
+import app.airlock.core.ProofStage
 import app.airlock.core.Receipt
 import app.airlock.core.ReceiptLedger
 import app.airlock.core.RedTeam
@@ -50,6 +59,18 @@ import app.airlock.core.SealedHistory
 import app.airlock.core.SealedText
 import app.airlock.core.SealedTurn
 import app.airlock.core.TaskKind
+import app.airlock.core.CalendarData
+import app.airlock.core.ConsentBroker
+import app.airlock.core.ConsentDecision
+import app.airlock.core.ToolActivity
+import app.airlock.core.ToolContext
+import app.airlock.core.ToolName
+import app.airlock.core.ToolSetup
+import app.airlock.core.ToolStatus
+import app.airlock.core.Tools
+import app.airlock.android.store.StoredCalendar
+import app.airlock.android.store.StoredTool
+import kotlinx.coroutines.CompletableDeferred
 import app.airlock.core.UserOverride
 import app.airlock.core.VaultEntry
 import kotlinx.coroutines.CancellationException
@@ -59,10 +80,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.util.UUID
 
-enum class Screen { ONBOARDING, ASK, REVIEW, THREAD, LEDGER, VAULT, SETTINGS, EVIDENCE }
+enum class Screen { ONBOARDING, ASK, REVIEW, THREAD, PROOF, LEDGER, VAULT, SETTINGS, EVIDENCE }
 
 /** One conversation turn. User turns keep what was written locally; only `sealed` can ever be sent again. */
 sealed interface Turn {
@@ -87,12 +109,20 @@ sealed interface Turn {
         val error: EngineErrorCode?,
         /** FX-02: written by the on-device model from the raw message, so it may hold real names; never sent or backed up. */
         val local: Boolean = false,
+        /** F-27: the text the user pasted (placeholders) before it was restored on this device. Null for model answers. */
+        val pasted: String? = null,
+        /** Private tool calls made for this answer. */
+        val tools: List<ToolActivity> = emptyList(),
     ) : Turn
 
     enum class Status { STREAMING, DONE, ERROR }
 }
 
-data class Thread(val id: String, val title: String, val task: TaskKind, val entities: EntityMap, val turns: List<Turn>, val createdAt: Long) {
+data class Thread(
+    val id: String, val title: String, val task: TaskKind, val entities: EntityMap, val turns: List<Turn>, val createdAt: Long,
+    /** F-27: the user copied the sealed text to use elsewhere; answers are pasted back and restored here. Nothing was sent. */
+    val scrub: Boolean = false,
+) {
     val busy: Boolean get() = turns.any { it is Turn.Assistant && it.status == Turn.Status.STREAMING }
 }
 
@@ -120,6 +150,34 @@ data class Review(
     val needsAck: Boolean get() = rulesOnly && !acknowledged
 }
 
+/** What the UI shows about the imported calendar (never its contents). */
+data class CalendarInfo(val events: Int, val skipped: Int, val importedAt: Long, val sample: Boolean)
+
+/** A tool call waiting for the user's decision (shown as a consent card in its conversation). */
+data class PendingConsent(val id: String, val threadId: String, val tool: ToolName, val title: String, val shares: String)
+
+/**
+ * Proof mode ("Is this a scam?"). Memory only: the raw message, red flags and Gemini's grounded findings are never
+ * written to storage or backed up.
+ */
+data class ProofState(
+    val raw: String,
+    val stage: ProofStage,
+    /** `System.nanoTime()` when the check started (elapsed timer). */
+    val startedAtNanos: Long,
+    val result: ProofResult?,
+    /** The check failed outright; nothing private was sent. */
+    val failed: Boolean = false,
+)
+
+/** F-25: "What could Gemini still guess?" for one conversation (memory only). */
+sealed interface GuessState {
+    data object Asking : GuessState
+    data class Done(val items: List<Inference>, val unreadable: Boolean, val receiptId: String) : GuessState
+    /** A code, never a message (INV-8). */
+    data class Failed(val error: EngineErrorCode) : GuessState
+}
+
 data class State(
     val screen: Screen,
     val prefs: Prefs,
@@ -139,6 +197,11 @@ data class State(
     val draft: String,
     val draftFromShare: Boolean,
     val loaded: Boolean,
+    /** F-25 results by conversation id. */
+    val guesses: Map<String, GuessState> = emptyMap(),
+    val proof: ProofState? = null,
+    val calendar: CalendarInfo? = null,
+    val consents: List<PendingConsent> = emptyList(),
 )
 
 class AirlockSession(val services: Services, private val scope: CoroutineScope) {
@@ -170,6 +233,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
         ledger = newLedger(services.stores.receipts())
         val threads = loadThreads(vault)
         set { it.copy(vault = vault, threads = threads, receipts = ledger.receipts, loaded = true) }
+        runCatching { services.stores.loadCalendar() }.getOrNull()?.let { setCalendar(it.data, it.sample) }
         services.stores.purgeCaptures(services.config.rawPurgeDays)
         refreshAvailability()
     }
@@ -243,12 +307,83 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
         set { it.copy(vault = vault) }
     }
 
-    // MARK: Seal
-    private fun pipeline(): SealPipeline {
-        val c = services.config
-        val settings = SealSettings(dial = current.prefs.dial, chunkTokens = c.detectChunkTokens, today = Instant.now(), redTeamEnabled = c.redTeamEnabled, redTeamRounds = c.redTeamRounds, detectPromptId = c.detectPromptId)
-        return SealPipeline(services.engines.phone, services.patterns, current.vault, services.prompts, settings)
+    // MARK: Private tools
+
+    private var calendarData: CalendarData? = null
+    private val consentWaiters = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<ConsentDecision>>()
+
+    private fun setCalendar(data: CalendarData?, sample: Boolean) {
+        calendarData = data
+        set { it.copy(calendar = data?.let { d -> CalendarInfo(d.events.size, d.skipped, d.importedAt, sample) }) }
     }
+
+    /**
+     * Imports an .ics file's text. Parsed here; only busy times are kept (titles, places and people are never read) and
+     * stored encrypted on this phone. Nothing is uploaded. Returns false if no events were found.
+     */
+    fun importCalendar(icsText: String, sample: Boolean = false): Boolean {
+        val data = Tools.parseIcs(icsText)
+        if (data.events.isEmpty()) return false
+        runCatching { services.stores.saveCalendar(StoredCalendar(data, sample)) }
+        setCalendar(data, sample)
+        return true
+    }
+
+    /** Loads the built-in fictional calendar (for trying "Propose a meeting time"). */
+    fun useSampleCalendar(): Boolean = importCalendar(SampleCalendar.ics(System.currentTimeMillis(), java.time.ZoneId.systemDefault().id), sample = true)
+
+    fun removeCalendar() {
+        runCatching { services.stores.deleteCalendar() }
+        setCalendar(null, false)
+    }
+
+    /** The consent card's buttons. "Always" also skips the card for this tool from now on. */
+    fun answerConsent(id: String, decision: ConsentDecision, always: Boolean = false) {
+        val pending = current.consents.firstOrNull { it.id == id }
+        if (always && pending != null && decision == ConsentDecision.ALLOW) setPrefs { it.copy(toolsAlwaysAllow = it.toolsAlwaysAllow + pending.tool) }
+        set { s -> s.copy(consents = s.consents.filter { it.id != id }) }
+        consentWaiters.remove(id)?.complete(decision)
+    }
+
+    fun resetAlwaysAllow() = setPrefs { it.copy(toolsAlwaysAllow = emptySet()) }
+
+    /** Shows a consent card in the conversation and waits for the user's choice. A cancelled answer takes its card away. */
+    private fun consentBroker(threadId: String) = ConsentBroker { req ->
+        val id = "$threadId:${req.id}:${UUID.randomUUID().toString().take(8)}"
+        val waiter = CompletableDeferred<ConsentDecision>()
+        consentWaiters[id] = waiter
+        set { it.copy(consents = it.consents + PendingConsent(id, threadId, req.tool, req.title, req.shares)) }
+        try {
+            waiter.await()
+        } finally {
+            consentWaiters.remove(id)
+            set { s -> s.copy(consents = s.consents.filter { it.id != id }) }
+        }
+    }
+
+    /** Pending cards of a conversation are declined when its answer ends or the conversation goes away. */
+    private fun dropConsents(threadId: String) {
+        for (c in current.consents.filter { it.threadId == threadId }) answerConsent(c.id, ConsentDecision.DENY)
+    }
+
+    /** Tools for an answer: dates and roles always; free time only with an imported calendar and the flag on. Never offline. */
+    private fun toolSetup(threadId: String, entities: EntityMap): ToolSetup? {
+        if (!services.online()) return null
+        val cal = calendarData
+        val tools = if (cal != null && services.config.calendarToolEnabled) Tools.ALL else listOf(Tools.DateContextTool, Tools.EntityRoleTool)
+        return ToolSetup(
+            tools, ToolContext(System.currentTimeMillis(), java.time.ZoneId.systemDefault().id, entities, cal), EgressGate(services.patterns, current.vault),
+            consentBroker(threadId), services.config.toolMaxRounds, current.prefs.toolsAlwaysAllow,
+        )
+    }
+
+    // MARK: Seal
+    private fun sealSettings(): SealSettings {
+        val c = services.config
+        return SealSettings(dial = current.prefs.dial, chunkTokens = c.detectChunkTokens, today = Instant.now(), redTeamEnabled = c.redTeamEnabled, redTeamRounds = c.redTeamRounds, detectPromptId = c.detectPromptId)
+    }
+
+    private fun pipeline(): SealPipeline = SealPipeline(services.engines.phone, services.patterns, current.vault, services.prompts, sealSettings())
 
     /** Whether a request would be answered on the device with no seal and no Review (FX-02). For the Ask button's label. */
     fun staysOnDevice(task: TaskKind, raw: String): Boolean =
@@ -467,11 +602,99 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
                 turns = t.turns + Turn.User(r.raw, sealed.value, sealed, stored) + Turn.Assistant(r.task, Turn.Status.STREAMING, "", emptyList(), null, null),
             )
         }
-        set { it.copy(review = null, currentThreadId = threadId, screen = Screen.THREAD, draft = if (isNew) "" else it.draft, draftFromShare = false) }
+        // A new turn makes an earlier "what could Gemini guess" result stale.
+        set { it.copy(review = null, currentThreadId = threadId, screen = Screen.THREAD, draft = if (isNew) "" else it.draft, draftFromShare = false, guesses = it.guesses - threadId) }
         stream(threadId, sealed, r.task, entities, history, result.sealMs)
         if (isNew) nameThread(threadId, sealed)
         persistThread(threadId)
+        backup(threadId)
         return true
+    }
+
+    // MARK: Sealed-history backup (F-52)
+
+    /**
+     * Backs up the sealed side of a conversation ([Backup.batch]). Best effort and never awaited by the UI: it runs in the
+     * session scope, gives up after 30 s (Firestore keeps an unsent write queued), and any failure is ignored because the
+     * conversation is saved on the device regardless.
+     */
+    private fun backup(threadId: String) {
+        val sync = services.sync ?: return
+        if (!current.prefs.backup) return
+        val thread = current.threads.firstOrNull { it.id == threadId } ?: return
+        val batch = Backup.batch(thread, current.prefs.dial, "android-${BuildConfig.VERSION_NAME}") ?: return
+        scope.launch {
+            try {
+                withTimeoutOrNull(BACKUP_TIMEOUT_MS) { sync.push(batch) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Best effort.
+            }
+        }
+    }
+
+    /**
+     * F-27 Scrub & copy: the sealed version (through the egress gate, exactly like sending) for the user to paste into any
+     * other tool, plus a conversation where the answer can be pasted back and restored. Airlock sends nothing, so no receipt
+     * is written. Returns the text to copy (sealed text + legend), or null when the gate blocked it or copying isn't allowed yet.
+     */
+    fun scrubAndCopy(): String? {
+        val r = current.review ?: return null
+        val result = r.result ?: return null
+        if (result.redTeamPending == true || r.threadId != null) return null
+        // Rules only: the copy leaves Airlock too, so it waits for the same confirmation as sending (FX-07).
+        if (r.needsAck) return null
+        val draft = RedTeam.applyRisks(r.accepted, result.draft)
+        val sealed = try {
+            EgressGate(services.patterns, current.vault).seal(draft)
+        } catch (e: GateBlocked) {
+            setReview { it.copy(blocked = e.hits) }
+            return null
+        }
+        val entities = result.draft.entities
+        val id = UUID.randomUUID().toString()
+        val stored = StoredSealed(draft.text, StoredSealed.legendOf(draft.legend), draft.revealedVaultIds.toList(), draft.keptValues.toList())
+        val t = Thread(id, titleFrom(sealed.value), r.task, entities, listOf(Turn.User(r.raw, sealed.value, sealed, stored)), System.currentTimeMillis(), scrub = true)
+        set { it.copy(threads = listOf(t) + it.threads, review = null, currentThreadId = id, screen = Screen.THREAD, draft = "", draftFromShare = false) }
+        runCatching { services.stores.saveEntities(id, entities) }
+        persistThread(id)
+        return sealed.outbound()
+    }
+
+    /** F-27: restore an answer the user got elsewhere, on this device, with this conversation's placeholders. Nothing is sent. */
+    fun restorePasted(threadId: String, text: String) {
+        val t = current.threads.firstOrNull { it.id == threadId } ?: return
+        if (text.isBlank()) return
+        val me = current.vault.firstOrNull { it.isUser }
+        val restored = Restorer.restore(text, RestoreContext(t.entities, me?.canonical?.split(" ")?.firstOrNull(), t.task.writesAsUser))
+        setThread(threadId) { it.copy(turns = it.turns + Turn.Assistant(t.task, Turn.Status.DONE, restored.text, restored.segments, null, null, pasted = text)) }
+        persistThread(threadId)
+    }
+
+    /** F-25: whether "What could Gemini still guess?" is offered for this conversation. */
+    fun canInferGuesses(thread: Thread?): Boolean =
+        thread != null && !thread.scrub && !thread.busy && services.config.bool("feature_infer_card") && guessable(thread) != null
+
+    /**
+     * F-25: asks Gemini what it can still infer from the sealed text it already saw (cloud-only, new receipt). The outcome is
+     * also kept in `State.guesses`, so the card survives leaving the screen. Returns null when it failed or isn't available.
+     */
+    suspend fun inferGuesses(threadId: String): InferResult? {
+        val sealed = guessable(current.threads.firstOrNull { it.id == threadId }) ?: return null
+        if (current.guesses[threadId] is GuessState.Asking) return null
+        set { it.copy(guesses = it.guesses + (threadId to GuessState.Asking)) }
+        return try {
+            val r = Infer.whatCloudCanGuess(services.engines, services.prompts, ledger, sealed, threadId, services.config.armorExpected)
+            set { it.copy(guesses = it.guesses + (threadId to GuessState.Done(r.inferences, r.unreadable, r.receipt.id)), receipts = ledger.receipts) }
+            r
+        } catch (e: CancellationException) {
+            set { it.copy(guesses = it.guesses - threadId) }
+            throw e
+        } catch (e: Exception) {
+            set { it.copy(guesses = it.guesses + (threadId to GuessState.Failed((e as? EngineError)?.code ?: EngineErrorCode.OTHER))) }
+            null
+        }
     }
 
     /** On-device title from the *sealed* first message (`title.v1`), so a title can't contain a real name. */
@@ -501,13 +724,15 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
                     history = history.takeIf { it.turns.isNotEmpty() },
                     restore = RestoreContext(entities, userFirstName = me?.canonical?.split(" ")?.firstOrNull()),
                     preference = current.prefs.preference, threadId = threadId, sealMs = sealMs, armorExpected = services.config.armorExpected,
+                    tools = toolSetup(threadId, entities),
                 ),
             ).collect { ev ->
                 when (ev) {
                     is AnswerEvent.Partial -> updateLast { it.copy(text = ev.text, segments = ev.segments) }
                     is AnswerEvent.Finished -> updateLast {
-                        it.copy(status = Turn.Status.DONE, outcome = ev.outcome, text = ev.outcome.restored.text, segments = ev.outcome.restored.segments)
+                        it.copy(status = Turn.Status.DONE, outcome = ev.outcome, text = ev.outcome.restored.text, segments = ev.outcome.restored.segments, tools = ev.outcome.tools)
                     }
+                    is AnswerEvent.Tools -> updateLast { it.copy(tools = ev.activity) }
                     is AnswerEvent.Started -> {}
                 }
             }
@@ -516,6 +741,8 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
             throw e
         } catch (e: Exception) {
             updateLast { it.copy(status = Turn.Status.ERROR, error = (e as? EngineError)?.code ?: EngineErrorCode.OTHER) }
+        } finally {
+            dropConsents(threadId)
         }
         set { it.copy(receipts = ledger.receipts) }
     }
@@ -529,13 +756,18 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
                 is Turn.User -> StoredTurn(kind = "user", raw = turn.raw, sealed = turn.stored)
                 is Turn.Assistant -> if (turn.status == Turn.Status.STREAMING) null else StoredTurn(
                     kind = "assistant", task = TaskDto.of(turn.task), status = if (turn.status == Turn.Status.DONE) "done" else "error",
-                    modelText = turn.outcome?.modelText ?: "", error = turn.error?.wire,
-                    outcome = turn.outcome?.let { o -> StoredOutcome(o.route.wire, o.modelVersion, o.ranOnDevice, o.fellBackToPhone, o.latencyMs, o.receipt?.id, turn.local) },
+                    modelText = turn.outcome?.modelText ?: turn.pasted ?: "", error = turn.error?.wire,
+                    outcome = turn.outcome?.let { o ->
+                        StoredOutcome(
+                            o.route.wire, o.modelVersion, o.ranOnDevice, o.fellBackToPhone, o.latencyMs, o.receipt?.id, turn.local,
+                            turn.tools.map { t -> StoredTool(t.id, t.tool, t.title, t.status.wire, t.shared) },
+                        )
+                    },
                 )
             }
         }
         runCatching {
-            services.stores.saveThread(ThreadRecord(1, t.id, t.title, TaskDto.of(t.task), t.createdAt, System.currentTimeMillis(), turns))
+            services.stores.saveThread(ThreadRecord(1, t.id, t.title, TaskDto.of(t.task), t.createdAt, System.currentTimeMillis(), turns, mode = if (t.scrub) "scrub" else null))
         }
     }
 
@@ -580,31 +812,105 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
                     val modelText = st.modelText ?: ""
                     val ctx = RestoreContext(entities, me?.canonical?.split(" ")?.firstOrNull(), task.writesAsUser)
                     val restored = Restorer.restore(modelText, ctx)
+                    val tools = st.outcome?.tools.orEmpty().map { t -> ToolActivity(t.id, t.tool, t.title, ToolStatus.fromWire(t.status) ?: ToolStatus.INVALID, t.shared) }
                     val outcome = st.outcome?.let { o ->
                         AnswerOutcome(
                             modelText, restored, Restorer.fidelityCheck(modelText, ctx), routeOf(o.route), o.modelVersion, o.ranOnDevice, o.fellBackToPhone,
-                            o.latencyMs, ledger.receipts.firstOrNull { it.id == o.receiptId },
+                            o.latencyMs, ledger.receipts.firstOrNull { it.id == o.receiptId }, tools,
                         )
                     }
                     Turn.Assistant(
                         task, if (st.status == "done") Turn.Status.DONE else Turn.Status.ERROR, restored.text, restored.segments, outcome,
                         st.error?.let { w -> EngineErrorCode.entries.firstOrNull { it.wire == w } },
+                        // A finished turn with no outcome was pasted in by the user (F-27), not written by a model here.
+                        pasted = if (outcome == null && st.status == "done") modelText else null, tools = tools,
                     )
                 }
             }
-            Thread(rec.id, rec.title, rec.task.toTask(), entities, turns, rec.createdAt)
+            Thread(rec.id, rec.title, rec.task.toTask(), entities, turns, rec.createdAt, scrub = rec.mode == "scrub")
         }
     }
 
     /** Deletes a conversation, its entity map and captures. Its receipts stay: the chain must stay verifiable. */
     fun deleteThread(id: String) {
+        dropConsents(id)
+        services.sync?.let { sync -> scope.launch { runCatching { sync.deleteThread(id) } } }
         runCatching { services.stores.deleteThread(id) }
         set { s ->
-            s.copy(threads = s.threads.filter { it.id != id }).let {
+            s.copy(threads = s.threads.filter { it.id != id }, guesses = s.guesses - id).let {
                 if (s.currentThreadId == id) it.copy(currentThreadId = null, screen = Screen.ASK) else it
             }
         }
     }
+
+    // MARK: Proof
+
+    private var proofRun = 0
+    private var proofThread = "proof"
+
+    private fun proofDeps() = ProofDeps(
+        phone = services.engines.phone, claimCheck = services.engines.claimCheck, patterns = services.patterns, vault = current.vault,
+        prompts = services.prompts, settings = sealSettings(), proofEnabled = services.config.proofEnabled, armorExpected = services.config.armorExpected,
+        online = services.online(), ledger = ledger, threadId = proofThread, maxTacticsInput = PROOF_MAX_INPUT,
+    )
+
+    private fun setProof(run: Int, f: (ProofState) -> ProofState) = set { s -> if (run == proofRun && s.proof != null) s.copy(proof = f(s.proof)) else s }
+
+    /**
+     * "Is this a scam?": red flags and claim sealing on the phone (INV-1, INV-3). It always stops before the cloud: the
+     * result is `AWAITING_CONFIRM` at most, and only [confirmProof] can send the sealed claims (FX-06).
+     */
+    suspend fun startProof(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty()) return
+        val run = ++proofRun
+        proofThread = "proof-" + UUID.randomUUID().toString()
+        set { it.copy(screen = Screen.PROOF, proof = ProofState(text, ProofStage.SCANNING, System.nanoTime(), null)) }
+        try {
+            val result = Proof.run(text, proofDeps()) { stage -> setProof(run) { it.copy(stage = stage) } }
+            setProof(run) { it.copy(result = result, stage = ProofStage.DONE) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            setProof(run) { it.copy(stage = ProofStage.DONE, failed = true) }
+        }
+    }
+
+    /**
+     * FX-06: the user has seen the sealed claims. `send = true` checks the ticked ones (`keep`, by claim text) with Gemini and
+     * Google Search; `send = false` keeps everything on this phone. Nothing reaches the cloud before this is called.
+     */
+    suspend fun confirmProof(send: Boolean, keep: Set<String>? = null) {
+        val p = current.proof ?: return
+        val prior = p.result ?: return
+        if (prior.mode != ProofMode.AWAITING_CONFIRM) return
+        val run = proofRun
+        if (send) setProof(run) { it.copy(stage = ProofStage.CHECKING, result = null) }
+        try {
+            val result = Proof.continueProof(prior, proofDeps(), send, keep)
+            setProof(run) { it.copy(result = result, stage = ProofStage.DONE) }
+        } catch (e: CancellationException) {
+            setProof(run) { it.copy(result = prior, stage = ProofStage.DONE) }
+            throw e
+        } catch (_: Exception) {
+            setProof(run) { it.copy(result = prior, stage = ProofStage.DONE, failed = true) }
+        }
+        set { it.copy(receipts = ledger.receipts) }
+    }
+
+    /** Back to the empty Proof screen (the previous check is discarded, not stored). */
+    fun resetProof() {
+        proofRun++
+        set { it.copy(proof = null) }
+    }
+
+    /** Opens Proof, optionally starting a check of text typed or shared into Ask. */
+    fun openProof(text: String? = null) {
+        if (!text.isNullOrBlank()) run { startProof(text) } else set { it.copy(screen = Screen.PROOF) }
+    }
+
+    /** The friendly family warning for the current verdict (fixed phrases only), or null. */
+    fun proofShareText(): String? = current.proof?.result?.let { Proof.shareWarning(it.verdict, it.flags, it.senderType) }
 
     // MARK: Ledger and data
     fun verifyChain(): ChainVerification {
@@ -617,6 +923,10 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
 
     /** Settings → Delete everything: Vault, conversations, entity maps, captures, receipts and the key itself. */
     fun deleteEverything() {
+        // The cloud copy goes too (best effort; what the rules let the owner delete). Started before the local wipe.
+        services.sync?.let { sync -> scope.launch { runCatching { sync.deleteAll() } } }
+        for (c in current.consents) answerConsent(c.id, ConsentDecision.DENY)
+        calendarData = null
         services.stores.deleteEverything()
         ledger = newLedger(emptyList())
         runCatching { services.prefs.clear() }
@@ -624,12 +934,19 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
         set {
             it.copy(
                 vault = emptyList(), threads = emptyList(), currentThreadId = null, review = null, chain = null, receipts = emptyList(), prefs = prefs,
-                screen = Screen.ONBOARDING, draft = "", draftFromShare = false,
+                screen = Screen.ONBOARDING, draft = "", draftFromShare = false, guesses = emptyMap(), proof = null, calendar = null, consents = emptyList(),
             )
         }
     }
 
     companion object {
+        /**
+         * Longest message `tactics.v1` reads on Android. Gemini Nano's window is smaller than Chrome's (docs/API-NOTES.md §6c),
+         * so this is below the web's 8,000; the pattern rules still read the whole message. Not yet measured on Nano hardware.
+         */
+        const val PROOF_MAX_INPUT = 6000
+        const val BACKUP_TIMEOUT_MS = 30_000L
+
         /** Accepts a model title only if it is short, plain words, and free of placeholders. */
         fun cleanTitle(out: String): String? {
             val first = out.trim().split("\n").firstOrNull() ?: return null
@@ -650,6 +967,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
             is TaskKind.Reply -> "Reply to a message"
             TaskKind.Help -> "Help with a message"
             TaskKind.Custom -> "Conversation"
+            TaskKind.Meeting -> "Meeting proposal"
         }
 
         // The TypeScript regexes have no `u` flag: `\b`, `\d` and `/i` are ASCII, `\s` is the JavaScript set. Spelled out here
@@ -671,6 +989,20 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
             while (head.size > 1 && asciiLower(head.last()) in TRAILING) head.removeAt(head.size - 1)
             val t = head.joinToString(" ")
             return if (t.length >= 3) t.substring(0, 1).uppercase() + t.substring(1) else "New conversation"
+        }
+
+        /**
+         * The sealed text "What could Gemini still guess?" may send again: the latest sealed turn whose answer has a receipt,
+         * i.e. text that already left this device. A turn answered on the device, or one that never got an answer, is never used.
+         */
+        fun guessable(thread: Thread?): SealedText? {
+            val ts = thread?.turns ?: return null
+            for (i in ts.size - 2 downTo 0) {
+                val u = ts[i]
+                val a = ts[i + 1]
+                if (u is Turn.User && u.sealed != null && a is Turn.Assistant && a.outcome?.receipt != null) return u.sealed
+            }
+            return null
         }
 
         fun historyOf(thread: Thread?): SealedHistory {

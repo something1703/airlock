@@ -1,6 +1,9 @@
 package app.airlock.core
 
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
 
 /** What the user asked for. Each kind has a prompt `task.<kind>.v1`. */
@@ -16,11 +19,22 @@ sealed interface TaskKind {
     data class Rewrite(val tone: String) : TaskKind { override val kind = "rewrite" }
     data object Custom : TaskKind { override val kind = "custom" }
 
-    val promptId: String get() = "task.$kind.v1"
+    /** "Propose a meeting time": a reply draft (`task.reply.v1`) with [Answers.MEETING_TONE]; the private tools supply the dates. */
+    data object Meeting : TaskKind { override val kind = "meeting" }
+
+    val promptId: String get() = if (this is Meeting) "task.reply.v1" else "task.$kind.v1"
     /** Quick tasks run phone-first; deep ones cloud-first (docs/02-ARCHITECTURE.md §5). */
     val isQuick: Boolean get() = this is Summary || this is Actions || this is Rewrite || this is Explain
-    val writesAsUser: Boolean get() = this is Reply || this is Rewrite
+    val writesAsUser: Boolean get() = this is Reply || this is Rewrite || this is Meeting
+
+    /** Tasks where Gemini may call private tools (dates, roles, free time): drafting replies and proposing meetings. */
+    val usesTools: Boolean get() = this is Reply || this is Meeting
 }
+
+/** Private tools for one answer. Only used for `usesTools` tasks on a cloud route (never phone-only). */
+class ToolSetup(
+    val tools: List<PrivateTool>, val context: ToolContext, val gate: EgressGate, val broker: ConsentBroker, val maxRounds: Int, val alwaysAllow: Set<ToolName> = emptySet(),
+)
 
 /** The user's answer preference (Settings). */
 enum class AnswerPreference(val wire: String) { AUTO("auto"), PHONE_ONLY("phoneOnly"), BEST("best") }
@@ -36,6 +50,8 @@ data class AnswerOutcome(
     val fellBackToPhone: Boolean,
     val latencyMs: Double,
     val receipt: Receipt?,
+    /** Private tool calls made while answering (with the exact gate-checked JSON that was returned to Gemini). */
+    val tools: List<ToolActivity> = emptyList(),
 ) {
     override fun toString(): String = "AnswerOutcome(${route.wire}, $modelVersion)"
 }
@@ -44,6 +60,7 @@ data class AnswerOutcome(
 sealed interface AnswerEvent {
     data class Started(val route: Route) : AnswerEvent
     data class Partial(val text: String, val segments: List<RestoredSegment>) : AnswerEvent
+    data class Tools(val activity: List<ToolActivity>) : AnswerEvent
     data class Finished(val outcome: AnswerOutcome) : AnswerEvent
 }
 
@@ -62,12 +79,15 @@ data class AnswerRequest(
     val threadId: String,
     val sealMs: Double = 0.0,
     val armorExpected: Boolean = false,
+    val tools: ToolSetup? = null,
 )
 
 /** Routing and answering (port of answer.ts / AnswerService.swift). */
 object Answers {
     /** Sealed text above this (UTF-16) goes cloud-only: too big for the on-device window with instructions and output. */
     const val ON_DEVICE_LIMIT = 16_000
+
+    const val MEETING_TONE = "friendly and clear, proposing 2 specific meeting times that work for me"
 
     fun route(task: TaskKind, sealed: SealedText, preference: AnswerPreference): Pair<Route, AnswerQuality> {
         if (preference == AnswerPreference.PHONE_ONLY) return Route.PHONE_ONLY to AnswerQuality.AUTO
@@ -83,6 +103,7 @@ object Answers {
         val instruction = when (t) {
             is TaskKind.Reply -> prompts.render(id, mapOf("tone" to t.tone))
             is TaskKind.Rewrite -> prompts.render(id, mapOf("tone" to t.tone))
+            TaskKind.Meeting -> prompts.render(id, mapOf("tone" to MEETING_TONE))
             TaskKind.Custom -> prompts.render(id, mapOf("user_question" to (question?.value ?: "Help me with this.")))
             else -> prompts.render(id)
         }
@@ -94,20 +115,52 @@ object Answers {
     /**
      * Answers a sealed request: route → engine → streaming restore → receipt. A receipt is written whenever the request
      * may have left the device (including a Model Armor block), but not for a phone-first answer that ran on device.
+     * With `tools` (and a reply/meeting task on a cloud route) the answer runs cloud-only through the tool loop: function
+     * responses are consented and gate-sealed (INV-5) before they leave.
      */
     fun answer(a: AnswerRequest): Flow<AnswerEvent> = flow {
-        val (r, quality) = route(a.task, a.sealed, a.preference)
+        val (planned, quality) = route(a.task, a.sealed, a.preference)
+        val setup = a.tools
+        val toolEngine = if (setup != null && setup.tools.isNotEmpty() && a.task.usesTools && (planned == Route.CLOUD_FIRST || planned == Route.CLOUD_ONLY)) a.engines.tools(quality) else null
+        // Function responses can't be answered on device, so the tool loop is cloud-only.
+        val r = if (toolEngine != null) Route.CLOUD_ONLY else planned
         val spec = taskSpec(a.prompts, a.task, a.question)
         emit(AnswerEvent.Started(r))
 
         val ctx = a.restore.copy(writingAsUser = a.task.writesAsUser)
-        val restorer = StreamingRestorer(ctx)
+        var restorer = StreamingRestorer(ctx)
         var modelText = ""
         var modelVersion = ""
         var ranOnDevice = false
+        var activity: List<ToolActivity> = emptyList()
         val t0 = now()
         try {
-            a.engines.sealed(r, quality).stream(a.sealed, spec, a.history).collect { chunk ->
+            if (toolEngine != null && setup != null) {
+                var result: ToolLoopResult? = null
+                channelFlow<AnswerEvent> {
+                    result = Tools.runToolLoop(
+                        toolEngine, setup.tools, setup.context, setup.gate, setup.broker, setup.maxRounds, a.prompts.template("tools-addendum.v1"),
+                        a.sealed, spec, a.history, setup.alwaysAllow,
+                        onText = { t ->
+                            // Each model turn has its own text; a new turn starts a fresh restore.
+                            if (!t.startsWith(modelText)) restorer = StreamingRestorer(ctx)
+                            modelText = t
+                            restorer.update(t)
+                            trySend(AnswerEvent.Partial(restorer.text, restorer.segments))
+                        },
+                        onActivity = { trySend(AnswerEvent.Tools(it)) },
+                    )
+                }.buffer(Channel.UNLIMITED).collect { emit(it) }
+                val res = result ?: throw EngineError(EngineErrorCode.OTHER, "tool-loop-no-answer")
+                activity = res.activity
+                if (res.text != modelText) {
+                    if (!res.text.startsWith(modelText)) restorer = StreamingRestorer(ctx)
+                    modelText = res.text
+                    restorer.update(modelText)
+                }
+                modelVersion = res.modelVersion
+                ranOnDevice = res.ranOnDevice
+            } else a.engines.sealed(r, quality).stream(a.sealed, spec, a.history).collect { chunk ->
                 modelText = chunk.cumulativeText
                 chunk.modelVersion?.let { if (it.isNotEmpty()) modelVersion = it }
                 chunk.ranOnDevice?.let { ranOnDevice = it }
@@ -137,6 +190,7 @@ object Answers {
                     modelText = modelText, restored = Restorer.resultFrom(restorer), fidelity = Restorer.fidelityCheck(modelText, ctx), route = r,
                     modelVersion = modelVersion, ranOnDevice = ranOnDevice,
                     fellBackToPhone = ranOnDevice && (r == Route.CLOUD_FIRST || r == Route.CLOUD_ONLY), latencyMs = latencyMs, receipt = receipt,
+                    tools = activity,
                 ),
             ),
         )
