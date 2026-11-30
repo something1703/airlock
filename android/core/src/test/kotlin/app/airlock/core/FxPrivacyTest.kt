@@ -107,6 +107,14 @@ class FxPrivacyTest {
         assertEquals(emptyList(), Mentions.respelledRanges("12345678", "x12345678"))
     }
 
+    @Test fun lettersOutsideTheBmpKeepOffsetsAndTerminate() {
+        // Deliberately not the reference behaviour (PORTING-NOTES "Known, accepted differences"): mentions.ts loses the
+        // offset after a letter outside the BMP, and foldedSearch.ts never returns for the second search below.
+        assertEquals(listOf(TextSpan(7, 29)), Mentions.respelledRanges("GB82 WEST 1234 5698 7654 32", "𠮷田 is gb82west12345698765432"))
+        assertEquals(emptyList(), FoldedSearch.ranges("𠮷田", "𠮷田さん"))
+        assertEquals(listOf(TextSpan(0, 3)), FoldedSearch.ranges("𠮷田", "𠮷田 さん"))
+    }
+
     @Test fun followUpTurnKnowsALowerCaseFirstName() = runTest {
         val first = seal("Rajesh Kumar hit me in Jodhpur.", "[{\"text\":\"Rajesh Kumar\",\"type\":\"PERSON\",\"confidence\":\"high\"}]")
         val r = seal("what do i tell rajesh now?", existing = first.draft.entities)
