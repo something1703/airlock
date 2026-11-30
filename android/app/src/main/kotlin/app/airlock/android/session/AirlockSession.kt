@@ -467,7 +467,16 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
         runCatching { services.stores.saveCapture(text, source, threadId) }
         val existing = threadId?.let { id -> current.threads.firstOrNull { it.id == id }?.entities }
         val staged = try {
-            pipeline().runStaged(scope, text, existing ?: EntityMap(), emptyMap()) { p -> setReview { r -> if (p is SealProgress.RulesReady) r.copy(found = p.preview) else r.copy(progress = p) } }
+            pipeline().runStaged(scope, text, existing ?: EntityMap(), emptyMap()) { p ->
+                setReview { r ->
+                    when (p) {
+                        is SealProgress.RulesReady -> r.copy(found = p.preview)
+                        // FX-02: Review opens with the rules-only draft; it is read-only until the model's result replaces it.
+                        is SealProgress.RulesDraft -> r.copy(result = p.result, accepted = emptyList())
+                        else -> r.copy(progress = p)
+                    }
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -517,6 +526,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
     /** Chip/list toggle: send as written ↔ protect. Vault entries need the explicit "reveal this time" flag. */
     fun toggleEntity(id: PlaceholderId) {
         val r = current.review ?: return
+        if (r.result?.modelPending == true) return
         val e = r.result?.draft?.entities?.get(id) ?: return
         if (e.category == PrivacyCategory.SECRET) return
         val overrides = HashMap(r.overrides)
@@ -531,6 +541,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
     fun protect(phrase: String, category: PrivacyCategory): Boolean {
         val r = current.review ?: return false
         val before = r.result ?: return false
+        if (before.modelPending) return false
         if (category == PrivacyCategory.QUASI) return false
         val out = pipeline().protect(before, phrase, category, r.overrides, r.accepted)
         if (out.result === before) return false
@@ -574,7 +585,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
     suspend fun send(): Boolean {
         val r = current.review ?: return false
         val result = r.result ?: return false
-        if (result.redTeamPending == true) return false
+        if (result.redTeamPending == true || result.modelPending) return false
         // Rules only: nothing leaves until the user has confirmed they read it (FX-07).
         if (r.needsAck) return false
         val gate = EgressGate(services.patterns, current.vault)
@@ -642,7 +653,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
     fun scrubAndCopy(): String? {
         val r = current.review ?: return null
         val result = r.result ?: return null
-        if (result.redTeamPending == true || r.threadId != null) return null
+        if (result.redTeamPending == true || result.modelPending || r.threadId != null) return null
         // Rules only: the copy leaves Airlock too, so it waits for the same confirmation as sending (FX-07).
         if (r.needsAck) return null
         val draft = RedTeam.applyRisks(r.accepted, result.draft)

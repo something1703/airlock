@@ -39,6 +39,8 @@ sealed interface ReviewReason {
 sealed interface SealProgress {
     /** FX-02: Vault and rule hits, before any model call (local only). */
     data class RulesReady(val preview: RulesPreview) : SealProgress
+    /** Staged mode only: a full draft from the Vault and rules alone, so Review can open while the model reads. Not sendable ([SealResult.modelPending]). */
+    data class RulesDraft(val result: SealResult) : SealProgress
     data class Detecting(val section: Int, val of: Int) : SealProgress
     data object Generalising : SealProgress
     data object CheckingRisks : SealProgress
@@ -60,6 +62,8 @@ data class SealResult(
     val redTeamUnavailable: Boolean,
     /** Staged mode: the red-team check is still running; sending must wait. Null outside staged mode. */
     val redTeamPending: Boolean? = null,
+    /** A draft from the Vault and rules only, shown while the on-device model is still reading. Never sendable; replaced by the full result. */
+    val modelPending: Boolean = false,
     /** Every detection before merging (kept so the user can add their own and re-merge — "Protect this"). */
     val candidates: List<Candidate> = emptyList(),
     /** Where the seal's time went (FX-02); numbers only. */
@@ -110,6 +114,23 @@ class SealPipeline(
         val tRules = now()
         timings = timings.copy(rulesMs = tRules - t0)
         progress(SealProgress.RulesReady(RulesPreview.of(text, candidates)))
+        if (staged != null) {
+            // Open Review now with what the rules found. The person can read it while the model works; nothing can be sent
+            // or edited until the full result replaces it (modelPending).
+            val ruleCandidates: List<Candidate> = candidates + Mentions.expandNameMentions(text, candidates.toList(), existing)
+            val rm = Merger.merge(ruleCandidates, text, existing, vault)
+            val rpolicy = PolicyEngine(settings.dial, settings.policy)
+            val rdraft = Sealer(rpolicy, patterns, settings.today).draft(normalised, rm, overrides, emptyMap())
+            val ms = now() - t0
+            progress(
+                SealProgress.RulesDraft(
+                    SealResult(
+                        normalised, rm, rdraft, emptyList(), true, LLMDetectionReport(), emptyMap(), ms, emptyList(), emptyList(), false,
+                        candidates = ruleCandidates, timings = timings.copy(totalMs = ms), modelPending = true,
+                    ),
+                ),
+            )
+        }
         val report = LLMDetector(meter, prompts, settings.chunkTokens, settings.detectPromptId, candidates.toList()).detect(text) { section, of -> progress(SealProgress.Detecting(section, of)) }
         timings = timings.copy(detectMs = now() - tRules, detectCalls = meter.calls("detect"), repairCalls = meter.calls("detect-repair"))
         candidates.addAll(report.candidates)

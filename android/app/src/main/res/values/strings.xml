@@ -227,6 +227,12 @@
     <string name="timing_seconds_calls">%1$s\u00A0s · calls: %2$d</string>
     <string name="timing_after">after %1$s\u00A0s</string>
     <string name="summary_sealed_in">Sealed on this phone in %1$s\u00A0s</string>
+    <string name="summary_rules_checked">Rules checked on this device</string>
+    <string name="reading_title">The on-device model is still reading…</string>
+    <string name="reading_title_part">The on-device model is still reading (part %1$d of %2$d)…</string>
+    <string name="reading_body">This is what your Vault and the rules caught so far. More names and places may be protected when it finishes. You can read now; sending unlocks when it\'s done. Nothing has left this device.</string>
+    <string name="reading_elapsed">%1$s\u00A0s</string>
+    <string name="seal_reading">Still reading…</string>
     <string name="redteam_pending_title">Checking what someone could still guess…</string>
     <string name="redteam_pending_body">Still on your phone. You can review and change details meanwhile; sending unlocks when the check is done.</string>
     <string name="risks_title">What someone could still guess</string>
