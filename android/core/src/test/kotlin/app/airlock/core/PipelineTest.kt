@@ -283,6 +283,35 @@ class PipelineTest {
         assertFalse(texts.contains("Mercy General Hospital"))
     }
 
+    @Test fun stagedEmitsARulesOnlyDraftBeforeTheFirstModelCallAndRunDoesNot() = runTest {
+        val events = ArrayList<String>()
+        var draft: SealResult? = null
+        val p = MockPhoneEngine { id, _ ->
+            events.add("call:$id")
+            if (id == "gen.v1") rewriteJson("a large hospital") else if (id == "attack.v1") "{\"guesses\":[]}" else detectAnswer
+        }
+        val staged = pipe(p).runStaged(this, raw, progress = { ev ->
+            events.add(ev::class.simpleName ?: "?")
+            if (ev is SealProgress.RulesDraft) draft = ev.result
+        })
+        assertTrue(events.indexOf("RulesReady") < events.indexOf("RulesDraft"))
+        assertTrue(events.indexOf("RulesDraft") < events.indexOf("call:detect.v1"))
+        val d = assertNotNull(draft)
+        assertTrue(d.modelPending && d.requiresReview)
+        assertEquals(emptyList(), d.reasons)
+        assertEquals(0, d.detection.chunkCount + d.detection.candidates.size)
+        for (name in listOf("Raj", "Maya")) assertFalse(d.draft.text.contains(name), "the Vault names are already hidden in the draft")
+        assertContains(d.draft.text, "Mercy General Hospital") // only the model finds this
+        staged.later?.await()
+        assertFalse(staged.result.modelPending)
+        assertFalse(staged.result.draft.text.contains("Mercy General Hospital"))
+        // Non-staged run is unchanged: no draft event.
+        val plain = ArrayList<SealProgress>()
+        val full = pipe(MockPhoneEngine { id, _ -> if (id == "gen.v1") rewriteJson("a large hospital") else if (id == "attack.v1") "{\"guesses\":[]}" else detectAnswer }).run(raw, progress = { plain.add(it) })
+        assertFalse(plain.any { it is SealProgress.RulesDraft })
+        assertFalse(full.modelPending)
+    }
+
     @Test fun rulesPreviewKeepsLongestOverlapAndCountsDistinct() {
         val text = "Raj Patel and raj and Raj"
         fun c(s: Int, e: Int) = Candidate(TextSpan(s, e), text.substring(s, e), PrivacyCategory.PERSON, detector = DetectorId.VAULT, confidence = Confidence.HIGH)

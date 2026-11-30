@@ -156,7 +156,7 @@ private fun Sealing(review: Review, rulesOnly: Boolean) {
     val still = reduceMotion()
     val elapsed = elapsedSeconds(review.startedAtNanos)
     val at = when (val p = review.progress) {
-        null, is SealProgress.Detecting, is SealProgress.RulesReady -> 0
+        null, is SealProgress.Detecting, is SealProgress.RulesReady, is SealProgress.RulesDraft -> 0
         SealProgress.Generalising -> 1
         SealProgress.CheckingRisks -> 2
         SealProgress.Done -> 3
@@ -323,7 +323,9 @@ private fun Checked(session: AirlockSession, review: Review) {
     val kept = entities.count { it.action == Action.Keep }
     val generalised = draft.replacements.count { it.kind == ReplacementKind.GENERALISED || it.kind == ReplacementKind.BUCKETED || it.kind == ReplacementKind.REDTEAM }
     val risks = session.pendingRisks(review)
-    val pending = result.redTeamPending == true
+    // FX-02: a rules-only draft shown while the on-device model is still reading. Read-only until it is replaced.
+    val reading = result.modelPending
+    val pending = result.redTeamPending == true && !reading
 
     LaunchedEffect(review.blocked) { if (review.blocked != null) haptics.performHapticFeedback(HapticFeedbackType.Reject) }
 
@@ -336,6 +338,8 @@ private fun Checked(session: AirlockSession, review: Review) {
             listOf(false to stringResource(R.string.review_view_sealed), true to stringResource(R.string.review_view_raw)), raw, { raw = it },
             Modifier.fillMaxWidth(), a11y = stringResource(R.string.review_view_a11y), icons = listOf(AirlockIcons.Shield, AirlockIcons.Eye),
         )
+
+        AnimatedVisibility(reading, enter = revealIn(), exit = revealOut()) { ReadingCard(review) }
 
         if (result.requiresReview) result.reasons.forEach { r ->
             Banner(if (r is ReviewReason.SecretsFound || r is ReviewReason.PhoneUnavailable) Tone.RISK else Tone.WARN, reasonText(r))
@@ -359,9 +363,9 @@ private fun Checked(session: AirlockSession, review: Review) {
                         picked = true
                     }
                 }
-                else FlowText(sealedPreviewSegs(draft, labels) { e -> toggle(session, e, haptics) }, popIn = true)
+                else FlowText(sealedPreviewSegs(draft, labels, if (reading) null else { e -> toggle(session, e, haptics) }), popIn = true)
             }
-            SummaryBar(replaced, generalised, kept, result.sealMs)
+            SummaryBar(replaced, generalised, kept, result.sealMs, reading)
             TimingDetails(result.timings)
         }
 
@@ -447,7 +451,7 @@ private fun Checked(session: AirlockSession, review: Review) {
             }
         }
 
-        ProtectCard(session, phrase, picked) { phrase = it; picked = false }
+        if (!reading) ProtectCard(session, phrase, picked) { phrase = it; picked = false }
 
         if (entities.isNotEmpty()) {
             // Collapsed by default: the sealed text above is the thing to read; the list is for changing it.
@@ -458,7 +462,7 @@ private fun Checked(session: AirlockSession, review: Review) {
                 }
                 AnimatedVisibility(showDetails, enter = revealIn(), exit = revealOut()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        entities.forEach { e -> EntityRow(e, labels) { toggle(session, e, haptics) } }
+                        entities.forEach { e -> EntityRow(e, labels, enabled = !reading) { toggle(session, e, haptics) } }
                     }
                 }
             }
@@ -479,7 +483,9 @@ fun ReviewActionBar(session: AirlockSession, s: State, onSeal: () -> Unit, modif
     val result = review.result ?: return
     if (review.failed) return
     val c = LocalAirlock.current
+    val reading = result.modelPending
     val pending = result.redTeamPending == true
+    val locked = pending || reading || review.needsAck
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val maxBar = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * 0.55f).toDp() }
     Box(
@@ -501,14 +507,14 @@ fun ReviewActionBar(session: AirlockSession, s: State, onSeal: () -> Unit, modif
             TaskPills(review.task, scroll = true) { session.setReviewTask(it) }
             Wrap {
                 AirButton(
-                    stringResource(if (pending) R.string.seal_finishing else R.string.seal_send), onSeal,
-                    kind = ButtonKind.PRIMARY, icon = AirlockIcons.Shield, enabled = !pending && !review.needsAck,
+                    stringResource(if (reading) R.string.seal_reading else if (pending) R.string.seal_finishing else R.string.seal_send), onSeal,
+                    kind = ButtonKind.PRIMARY, icon = AirlockIcons.Shield, enabled = !locked,
                 )
                 // F-27: the same gate-checked text, for any other AI or person. Airlock sends nothing. Not for follow-ups.
                 if (review.threadId == null) {
                     AirButton(
                         stringResource(R.string.copy_sealed), { session.scrubAndCopy()?.let { copyToClipboard(ctx, it, sensitive = false) } },
-                        enabled = !pending && !review.needsAck, contentDescription = stringResource(R.string.copy_sealed_a11y),
+                        enabled = !locked, contentDescription = stringResource(R.string.copy_sealed_a11y),
                     )
                 }
                 AirButton(stringResource(R.string.cancel), { session.cancelReview() }, kind = ButtonKind.GHOST)
@@ -608,7 +614,7 @@ private fun toggle(session: AirlockSession, e: Entity, haptics: androidx.compose
 }
 
 @Composable
-private fun SummaryBar(replaced: Int, generalised: Int, kept: Int, sealMs: Double) {
+private fun SummaryBar(replaced: Int, generalised: Int, kept: Int, sealMs: Double, reading: Boolean) {
     val c = LocalAirlock.current
     val still = reduceMotion()
     Wrap(spacing = 14.dp) {
@@ -624,13 +630,15 @@ private fun SummaryBar(replaced: Int, generalised: Int, kept: Int, sealMs: Doubl
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon(AirlockIcons.Phone, null, Modifier.size(14.dp), tint = c.seal)
-            Text(stringResource(R.string.summary_sealed_in, String.format(LocalConfiguration.current.locales[0], "%.1f", sealMs / 1000)), style = Type.small.copy(fontSize = 14.sp), color = c.text2)
+            Text(
+                if (reading) stringResource(R.string.summary_rules_checked) else stringResource(R.string.summary_sealed_in, String.format(LocalConfiguration.current.locales[0], "%.1f", sealMs / 1000)),
+                style = Type.small.copy(fontSize = 14.sp), color = c.text2)
         }
     }
 }
 
 @Composable
-private fun EntityRow(e: Entity, labels: Labels, onToggle: () -> Unit) {
+private fun EntityRow(e: Entity, labels: Labels, enabled: Boolean = true, onToggle: () -> Unit) {
     val c = LocalAirlock.current
     val isProtected = e.action != Action.Keep
     val locked = e.category == PrivacyCategory.SECRET
@@ -648,6 +656,26 @@ private fun EntityRow(e: Entity, labels: Labels, onToggle: () -> Unit) {
             Text(e.canonical, style = Type.bodyBold.copy(lineHeight = 22.sp), color = c.text)
             Text(role, style = Type.small.copy(fontSize = 14.sp), color = c.text2)
         }
-        AirSwitch(isProtected, onToggle, stringResource(R.string.detail_switch_a11y, label), enabled = !locked)
+        AirSwitch(isProtected, onToggle, stringResource(R.string.detail_switch_a11y, label), enabled = !locked && enabled)
+    }
+}
+
+/** FX-02: shown above the rules-only draft while the on-device model reads. Local only; the timer is visual. */
+@Composable
+private fun ReadingCard(review: Review) {
+    val c = LocalAirlock.current
+    val elapsed = elapsedSeconds(review.startedAtNanos)
+    val p = review.progress
+    val title = if (p is SealProgress.Detecting && p.of > 1) stringResource(R.string.reading_title_part, p.section, p.of) else stringResource(R.string.reading_title)
+    Row(
+        Modifier.fillMaxWidth().card(c).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        PulseDot(c.seal)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = Type.bodyBold, color = c.text)
+            Small(stringResource(R.string.reading_body))
+        }
+        Small(stringResource(R.string.reading_elapsed, String.format(LocalConfiguration.current.locales[0], "%.0f", elapsed)), Modifier.clearAndSetSemantics { })
     }
 }
