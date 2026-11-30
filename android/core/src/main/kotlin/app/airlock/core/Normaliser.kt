@@ -18,7 +18,7 @@ data class NormalisedText(val text: String, val originalOffsets: List<Int>) {
 }
 
 /**
- * Stage 1 — per grapheme: strip zero-width/invisible characters, straighten smart quotes, NFKC, collapse
+ * Stage 1 — per grapheme: strip zero-width/invisible characters (every Default_Ignorable_Code_Point), straighten smart quotes, NFKC, collapse
  * horizontal whitespace runs to one space, CRLF/CR → "\n". Idempotent (used by gate G6).
  */
 object Normaliser {
@@ -77,7 +77,7 @@ object Normaliser {
             while (i < segment.length) {
                 val cp = segment.codePointAt(i)
                 val n = Character.charCount(cp)
-                if (cp !in INVISIBLE) cleaned.append(QUOTES[cp] ?: segment.substring(i, minOf(segment.length, i + n)))
+                if (cp !in INVISIBLE && !Js.isDefaultIgnorable(cp)) cleaned.append(QUOTES[cp] ?: segment.substring(i, minOf(segment.length, i + n)))
                 i += n
             }
             if (cleaned.isEmpty()) continue

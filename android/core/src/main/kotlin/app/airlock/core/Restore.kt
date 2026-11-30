@@ -17,7 +17,11 @@ data class PlaceholderToken(
  * returned (unknown ids become "unknown" chips); tolerated variants — `[PERSON_1]`, bare `PERSON_1`,
  * `[[ PERSON_1 ]]`, `[[Person_1]]`, `[[PERSON 1]]`, `【PERSON_1】` — only when the id is in `knownIds`.
  */
-class PlaceholderParser(val knownIds: Set<PlaceholderId>) {
+class PlaceholderParser(
+    val knownIds: Set<PlaceholderId>,
+    /** `false` ignores unbracketed `PERSON_1` — restore never expands those (FX-07); the gate still flags them. */
+    private val bare: Boolean = true,
+) {
     fun tokens(text: String): List<PlaceholderToken> {
         val found = ArrayList<PlaceholderToken>()
         val m = BRACKETED.matcher(text)
@@ -28,6 +32,7 @@ class PlaceholderParser(val knownIds: Set<PlaceholderId>) {
             if (!canonical && id !in knownIds) continue
             found.add(PlaceholderToken(TextSpan(m.start(), m.end()), original, id, canonical))
         }
+        if (!bare) return found.sortedBy { it.span.start }
         val b = BARE.matcher(text)
         while (b.find()) {
             val span = TextSpan(b.start(), b.end())
@@ -85,7 +90,7 @@ sealed interface RestoredSegment {
 class StreamingRestorer(val context: RestoreContext) {
     private class Forms(val first: String, val later: String)
 
-    private val parser = PlaceholderParser(context.entities.keys().toSet())
+    private val parser = PlaceholderParser(context.entities.keys().toSet(), bare = false)
     private val forms = displayForms(context.entities)
     private val buffer = StringBuilder()
     private var emitted = 0

@@ -10,6 +10,10 @@ object Homoglyphs {
         'α' to 'a', 'ο' to 'o', 'ρ' to 'p', 'ν' to 'v', 'ι' to 'i', 'κ' to 'k', 'υ' to 'u', 'ε' to 'e',
         'Α' to 'A', 'Β' to 'B', 'Ε' to 'E', 'Ζ' to 'Z', 'Η' to 'H', 'Ι' to 'I', 'Κ' to 'K', 'Μ' to 'M', 'Ν' to 'N', 'Ο' to 'O', 'Ρ' to 'P',
         'Τ' to 'T', 'Υ' to 'Y', 'Χ' to 'X',
+        // Latin-extended and Cherokee look-alikes.
+        'ı' to 'i', 'ɑ' to 'a', 'ɡ' to 'g', 'ɩ' to 'i', 'ǀ' to 'l',
+        'Ꭺ' to 'A', 'Ᏼ' to 'B', 'Ꮯ' to 'C', 'Ꭰ' to 'D', 'Ꭼ' to 'E', 'Ꮐ' to 'G', 'Ꮋ' to 'H', 'Ꭻ' to 'J', 'Ꮶ' to 'K', 'Ꮮ' to 'L', 'Ꮇ' to 'M',
+        'Ꮲ' to 'P', 'Ꭱ' to 'R', 'Ꮪ' to 'S', 'Ꭲ' to 'T', 'Ꮩ' to 'V', 'Ꮃ' to 'W', 'Ꮓ' to 'Z',
     ).toMap()
 
     /** Each listed confusable → the Latin letter it imitates; every mapping is one UTF-16 unit to one unit, so spans carry over. */

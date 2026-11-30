@@ -13,6 +13,8 @@ match byte-for-byte on spans, placeholders, sealed text, legend lines and hashes
 | `merger.ts`, `chunker.ts`, `prompts.ts`, `engines.ts`, `mocks.ts` | `Merger.kt`, `Chunker.kt` (+ `SentenceBreaks.kt`), `Prompts.kt`, `Engines.kt`, `Mocks.kt` |
 | `llmDetector.ts`, `restore.ts`, `terms.ts`, `homoglyphs.ts`, `money.ts`, `generaliser.ts`, `policy.ts`, `sealer.ts` | `LlmDetector.kt`, `Restore.kt`, … |
 | `gate.ts` + `sealedInternal.ts` + `sha256.ts` | `Gate.kt` (the only file that creates `GateToken`/`SealedText`; `sha256Hex` uses `MessageDigest`) |
+| `mentions.ts` | `Mentions.kt` |
+| `packs/roles.json` | `PatternPacks.ROLE_WORDS` (classpath `airlock/packs/roles.json`, copied by `copyShared` like the other packs) |
 | `redTeam.ts`, `pipeline.ts`, `hashchain.ts`, `ledger.ts`, `answer.ts` | `RedTeam.kt`, `Pipeline.kt`, `HashChain.kt`, `Ledger.kt`, `Answer.kt` |
 
 Promises become `suspend` functions, `AsyncIterable`s become `Flow`s, and `runStaged` takes a `CoroutineScope`
@@ -32,6 +34,13 @@ Kotlin/Java defaults differ from JavaScript in ways that change results, so the 
   (JS `iu` simple case folding does not, but it does fold `ſ`→`s` and Kelvin `K`→`k`). The translator emits explicit
   ASCII `\b`/`\w`/`\d`, the JS whitespace class, and explicit case-variant classes. Case-insensitive sources may contain
   only ASCII cased letters; anything else is rejected when the pattern is compiled.
+- **Unicode properties without a Java equivalent** (FX-04, FX-09): `java.util.regex` has no
+  `\p{Default_Ignorable_Code_Point}`, so `Js.isDefaultIgnorable` lists the ranges of DerivedCoreProperties.txt (it matched
+  node on all 1,112,064 code points). `\p{Script=Inherited}` is `Character.UnicodeScript.of(cp) == INHERITED` (the Script
+  property, as in JS, not Script_Extensions). `asciiDigits` copies the TypeScript's walk back to the zero of a `\p{Nd}` run
+  instead of using `Character.digit`; all 360 BMP digits above `9` agree with node. NFKD is `java.text.Normalizer`.
+- **Regexes written in Kotlin** (`TITLE`, `DURATION`, `NAME_SHAPED` in `LlmDetector.kt`) go through `Js.pattern` too, so `iu`
+  folding and `\s` are the JavaScript ones. `withInitial` uses `\z` where the TypeScript has `$`.
 - **`JSON.parse`**: `JsJson` is a strict parser with the same grammar; kotlinx-serialization is more lenient.
 - **`Math.log2`**: `JsMath.log2` is a port of FreeBSD `e_log2.c`, which is V8's implementation. It is bit-identical to
   node on 280,211 values; `kotlin.math.log2` differed on 85,950 of them, which would move the `entropy >= 3.5`
@@ -54,10 +63,31 @@ output with Kotlin. It covered:
 
 The harness was not committed. The final run found 0 mismatches.
 
+For the FX-03/04/05/07/09 port the harness was rebuilt and run against node 26: 2,500 full seals with a Vault, mock model
+items (odd type labels, titles, missing diacritics, roles) and all three dials, 766 follow-up turns on the first turn's
+entities, 3,000 pattern runs, 1,500 Vault matches, 3,000 folded searches, 3,000 `respelledRanges`, `nameParts`, entity terms,
+restores, and the three Unicode tables above. Sealed text, legend, review reasons, gate verdict, mentions and entities
+matched everywhere except the two cases under "Deliberate differences" below. `spec/fixtures/redteam.json` is checked by
+`RedTeamFixturesTest`.
+
+## Deliberate differences (TypeScript bugs not copied)
+
+Both need a letter outside the BMP (for example a CJK Extension B character such as `𠮷`, or Deseret) in the text.
+
+- `mentions.ts` `squeeze` appends a whole code point to the squeezed text but records one offset for it, so after an astral
+  letter or digit every offset is off by one per such character. `respelledRanges` then misses the value, or returns a
+  span that starts too early ("bob [[CONTACT_1]] dot smith at example dot com"); the gate's G3 re-spelling check uses the
+  same function, so it does not catch it. `Mentions.kt` records one offset per UTF-16 unit. 5 of the 2,500 seals and 16 of
+  the 3,000 `respelledRanges` runs differed, all for this reason; in each the Kotlin engine seals the value.
+- `foldedSearch.ts` `ranges` never returns when the needle starts with an astral character and a hit is rejected by the
+  word-boundary check (`ranges("𠮷田", "𠮷田さん")`): it sets `lastIndex` to the middle of the surrogate pair, and a `u`
+  regex starts again from the pair's first half. `java.util.regex` does not back up, so `FoldedSearch.kt` returns no hit.
+
 ## Known, accepted differences
 
-- **Unicode version**: JDK 21 implements Unicode 15.0, while node/ICU are newer. `\p{…}` categories, NFKC/NFKD,
-  case mapping and grapheme clusters can differ for characters assigned after 15.0.
+- **Unicode version**: JDK 21 implements Unicode 15.0, while node/ICU are newer. `\p{…}` categories, scripts, NFKC/NFKD,
+  case mapping and grapheme clusters can differ for characters assigned after 15.0. Example: 27 combining marks added
+  later (U+1ACF onwards) are `Script=Inherited` in node and unassigned on the JDK, so `fold` keeps them.
 - **Sentence_Break properties** are derived from `Character` properties, and the Sentence_Terminal list covers the BMP.
   Rare scripts' terminators outside that list are treated as ordinary characters, so the only effect is where chunks start and end.
 - **Money above ~1e21** (or other doubles whose shortest decimal form has a tie) may format differently, because Java's
@@ -72,5 +102,7 @@ The harness was not committed. The final run found 0 mismatches.
 - `homoglyphs.ts` `mixedScriptWords`: `wordStart` is only set when no Latin/Cyrillic/Greek letter has been seen yet.
   A word that starts with letters from another script gets a span that begins at its first Latin/Cyrillic/Greek letter.
   This only affects highlighting; the G6 verdict is the same. Ported as is.
+- `terms.ts` `nameParts`: the "whole name run together" part is added even when no single word qualifies, so a model
+  span "my landlord" yields the part "mylandlord". Harmless; ported as is.
 - `generaliser.ts` `validDate`: `Date.UTC` maps years 0–99 to 1900–1999, so a four-digit year below 100 never parses.
   Ported as "invalid".

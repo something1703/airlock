@@ -265,6 +265,7 @@ private fun reasonText(r: ReviewReason): String = when (r) {
     is ReviewReason.PhoneUnavailable -> stringResource(R.string.reason_phone_unavailable)
     is ReviewReason.LlmFailed -> stringResource(R.string.reason_llm_failed)
     is ReviewReason.Refused -> stringResource(R.string.reason_refused)
+    is ReviewReason.ModelUnclear -> stringResource(R.string.reason_model_unclear)
     ReviewReason.LowConfidence -> stringResource(R.string.reason_low_confidence)
     ReviewReason.Ambiguous -> stringResource(R.string.reason_ambiguous)
     ReviewReason.SecretsFound -> stringResource(R.string.reason_secrets)

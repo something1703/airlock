@@ -66,6 +66,21 @@ object Js {
 
     fun isL(cp: Int): Boolean = Character.isLetter(cp)
     fun isLu(cp: Int): Boolean = Character.getType(cp) == Character.UPPERCASE_LETTER.toInt()
+    fun isLl(cp: Int): Boolean = Character.getType(cp) == Character.LOWERCASE_LETTER.toInt()
+    fun isNd(cp: Int): Boolean = Character.getType(cp) == Character.DECIMAL_DIGIT_NUMBER.toInt()
+
+    /** JS `\p{Script=Inherited}` (the Script property, not Script_Extensions). */
+    fun isInherited(cp: Int): Boolean = Character.UnicodeScript.of(cp) == Character.UnicodeScript.INHERITED
+
+    /**
+     * JS `\p{Default_Ignorable_Code_Point}`. `java.util.regex` has no such property, so the ranges of
+     * DerivedCoreProperties.txt are listed here (they include reserved code points and have been stable since Unicode 14).
+     */
+    fun isDefaultIgnorable(cp: Int): Boolean = when (cp) {
+        0x00ad, 0x034f, 0x061c, 0x115f, 0x1160, 0x17b4, 0x17b5, 0x3164, 0xfeff, 0xffa0 -> true
+        else -> cp in 0x180b..0x180f || cp in 0x200b..0x200f || cp in 0x202a..0x202e || cp in 0x2060..0x206f || cp in 0xfe00..0xfe0f ||
+            cp in 0xfff0..0xfff8 || cp in 0x1bca0..0x1bca3 || cp in 0x1d173..0x1d17a || cp in 0xe0000..0xe0fff
+    }
     fun isM(cp: Int): Boolean = when (Character.getType(cp)) {
         Character.NON_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt() -> true
         else -> false
