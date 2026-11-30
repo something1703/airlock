@@ -1027,6 +1027,44 @@
       "gatePasses": true
     },
     {
+      "name": "model label email address is a contact",
+      "dial": "balanced",
+      "text": "Write to the desk at front office.",
+      "vault": [],
+      "modelItems": [
+        {
+          "text": "front office",
+          "type": "EMAIL ADDRESS",
+          "confidence": "high"
+        }
+      ],
+      "expectedText": "Write to the desk at [[CONTACT_1]].",
+      "expectedLegend": [
+        [
+          "CONTACT_1",
+          "contact details"
+        ]
+      ],
+      "expectedReasons": [],
+      "gatePasses": true
+    },
+    {
+      "name": "respelled value after a non-BMP letter",
+      "dial": "balanced",
+      "text": "𝒜𝒷 card 4111 1111 1111 1111 again 4111.1111.1111.1111",
+      "vault": [],
+      "modelItems": [],
+      "expectedText": "Ab card [[ID_1]] again [[ID_1]]",
+      "expectedLegend": [
+        [
+          "ID_1",
+          "a card number"
+        ]
+      ],
+      "expectedReasons": [],
+      "gatePasses": true
+    },
+    {
       "name": "model item not in the text",
       "dial": "balanced",
       "text": "The heater is broken.",

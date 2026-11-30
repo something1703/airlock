@@ -44,9 +44,9 @@ export function planFor(route: Route, config: AppConfig, quality: AnswerQuality)
     case "phoneOnly": return { route, mode: InferenceMode.ONLY_ON_DEVICE, cloudModel: config.modelCloudQuick, instructionsId: "phone-system.v1", manualOfflineFallback: false };
     case "phoneFirst": return { route, mode: InferenceMode.PREFER_ON_DEVICE, cloudModel: config.modelCloudQuick, instructionsId: "phone-system.v1", manualOfflineFallback: false };
     case "cloudFirst":
-      if (config.armorExpected) return { route, mode: InferenceMode.ONLY_IN_CLOUD, cloudModel: deep, instructionsId: "cloud-system.v1", manualOfflineFallback: true };
-      return { route, mode: InferenceMode.PREFER_IN_CLOUD, cloudModel: deep, instructionsId: "cloud-system.v1", manualOfflineFallback: false };
-    case "cloudOnly": return { route, mode: InferenceMode.ONLY_IN_CLOUD, cloudModel: deep, instructionsId: "cloud-system.v1", manualOfflineFallback: false };
+      if (config.armorExpected) return { route, mode: InferenceMode.ONLY_IN_CLOUD, cloudModel: deep, instructionsId: "cloud-system.v2", manualOfflineFallback: true };
+      return { route, mode: InferenceMode.PREFER_IN_CLOUD, cloudModel: deep, instructionsId: "cloud-system.v2", manualOfflineFallback: false };
+    case "cloudOnly": return { route, mode: InferenceMode.ONLY_IN_CLOUD, cloudModel: deep, instructionsId: "cloud-system.v2", manualOfflineFallback: false };
   }
 }
 

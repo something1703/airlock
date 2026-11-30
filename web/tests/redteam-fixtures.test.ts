@@ -41,6 +41,8 @@ const INPUTS: Input[] = [
   { name: "model span across a line break", text: "I met Rajesh\nKumar yesterday.", items: [person("Rajesh Kumar")] },
   { name: "model span without diacritics", text: "I met José García yesterday.", items: [person("Jose Garcia")] },
   { name: "model type label by containment", text: "Rajesh Kumar hit me.", items: [{ text: "Rajesh Kumar", type: "FULL_NAME", confidence: "high" }] },
+  { name: "model label email address is a contact", text: "Write to the desk at front office.", items: [{ text: "front office", type: "EMAIL ADDRESS", confidence: "high" }] },
+  { name: "respelled value after a non-BMP letter", text: "𝒜𝒷 card 4111 1111 1111 1111 again 4111.1111.1111.1111" },
   { name: "model item not in the text", text: "The heater is broken.", items: [person("Sunil Verma")] },
   { name: "model unusable label on a name", text: "Rajesh Kumar hit me.", items: [{ text: "Rajesh Kumar", type: "THING", confidence: "high" }] },
   { name: "model dob beats a date pattern", text: "Patient, F, 04/03/1989, presents with rash.", items: [{ text: "04/03/1989", type: "DOB", confidence: "high" }] },

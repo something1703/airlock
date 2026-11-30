@@ -104,7 +104,10 @@ export function ranges(needle: string, haystack: string, caseSensitive = false, 
       results.push({ start, end });
       searchStart = fe;
     } else {
-      searchStart = fs + 1;
+      // Step a whole code point: stopping inside a surrogate pair makes a `u` regex back up to the pair's start,
+      // which looped forever on a needle starting with a character outside the BMP.
+      const hi = f.text.charCodeAt(fs);
+      searchStart = fs + (hi >= 0xd800 && hi <= 0xdbff ? 2 : 1);
     }
   }
   return results;

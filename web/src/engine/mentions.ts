@@ -50,7 +50,7 @@ export function squeeze(s: string): Squeezed {
   for (const ch of s) {
     if (ALNUM.test(ch)) {
       const f = ch.normalize("NFKD").toLowerCase();
-      for (const u of f) if (ALNUM.test(u)) { text += u; at.push(off); }
+      for (const u of f) if (ALNUM.test(u)) { text += u; for (let k = 0; k < u.length; k++) at.push(off); }
     }
     off += ch.length;
   }

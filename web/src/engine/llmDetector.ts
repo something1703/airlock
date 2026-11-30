@@ -143,8 +143,9 @@ export function categoryOf(type: string): PrivacyCategory | null {
   if (has("DOB", "BIRTH", "BIRTHDAY", "BIRTHDATE")) return "date";
   if (has("PERSON", "NAME", "PEOPLE", "INDIVIDUAL")) return "person";
   if (has("ORG", "ORGANIZATION", "ORGANISATION", "COMPANY", "EMPLOYER", "INSTITUTION")) return "org";
-  if (has("LOCATION", "LOC", "PLACE", "ADDRESS", "CITY", "STREET")) return "location";
+  // Contact before location: "EMAIL ADDRESS" is a contact, not a place.
   if (has("EMAIL", "PHONE", "CONTACT", "URL", "HANDLE")) return "contact";
+  if (has("LOCATION", "LOC", "PLACE", "ADDRESS", "CITY", "STREET")) return "location";
   if (has("PASSWORD", "SECRET", "PIN", "OTP")) return "secret";
   if (has("ID", "NUMBER", "ACCOUNT")) return "id";
   if (has("DATE")) return "date";

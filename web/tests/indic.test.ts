@@ -7,3 +7,7 @@ it("FX-04 Indic names match on whole words; Latin accents still fold", () => {
   expect(ranges("राम","रोम और रीमा और रम").length).toBe(0);
   expect(ranges("Jose Garcia","José García came").length).toBe(1);
 });
+it("a needle starting outside the BMP that fails the boundary check terminates", () => {
+  expect(ranges("𠮷田", "𠮷田さん")).toEqual([]);
+  expect(ranges("𠮷田", "𠮷田 さん").length).toBe(1);
+});

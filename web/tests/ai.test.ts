@@ -10,7 +10,7 @@ describe("route → InferenceMode plan", () => {
   it("maps the four routes to the four SDK modes", () => {
     expect(MODE_FOR_ROUTE).toEqual({ phoneOnly: "only_on_device", phoneFirst: "prefer_on_device", cloudFirst: "prefer_in_cloud", cloudOnly: "only_in_cloud" });
     expect(planFor("phoneFirst", c, "auto")).toMatchObject({ mode: InferenceMode.PREFER_ON_DEVICE, cloudModel: c.modelCloudQuick, instructionsId: "phone-system.v1" });
-    expect(planFor("cloudFirst", c, "auto")).toMatchObject({ mode: InferenceMode.PREFER_IN_CLOUD, cloudModel: c.modelCloudDeep, instructionsId: "cloud-system.v1" });
+    expect(planFor("cloudFirst", c, "auto")).toMatchObject({ mode: InferenceMode.PREFER_IN_CLOUD, cloudModel: c.modelCloudDeep, instructionsId: "cloud-system.v2" });
     expect(planFor("cloudOnly", c, "best").cloudModel).toBe(c.modelCloudMax);
   });
   it("INV-3: the phone-only route is always ONLY_ON_DEVICE, whatever the config", () => {
