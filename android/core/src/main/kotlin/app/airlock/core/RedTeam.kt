@@ -32,7 +32,7 @@ data class Guess(val attribute: RiskAttribute, val guess: String, val evidence: 
 /**
  * Stage 7 — the on-device red-team loop (port of redTeam.ts / RedTeam.swift). Phone-only; a guess is used only if
  * its evidence is in the draft; a suggestion is offered only if it passes validation and keeps exactly the
- * evidence's placeholders. ≤ 6 risks per round, ≤ 2 rounds.
+ * evidence's placeholders. ≤ 3 risks per round, ≤ 2 rounds.
  */
 class RedTeam(val phone: PhoneOnlyEngine, val prompts: PromptLibrary, val patterns: PatternDetector) {
     suspend fun run(draft: SealDraft, mode: RedTeamMode, maxRounds: Int, taskSummary: String): RedTeamResult {
@@ -44,7 +44,10 @@ class RedTeam(val phone: PhoneOnlyEngine, val prompts: PromptLibrary, val patter
         for (round in 1..minOf(maxRounds, 2)) {
             rounds = round
             val guesses = attack(current) ?: return RedTeamResult(all.toList(), applied.toList(), current, rounds, true)
-            val risky = filterGuesses(guesses, current.text)
+            val softened = current.replacements
+                .filter { it.kind == ReplacementKind.GENERALISED || it.kind == ReplacementKind.BUCKETED || it.kind == ReplacementKind.REDTEAM }
+                .map { it.sealedSpan }
+            val risky = filterGuesses(guesses, current.text, softened)
             if (risky.isEmpty()) break
             val risks = ArrayList<Risk>()
             for ((i, g) in risky.withIndex()) {
@@ -103,12 +106,24 @@ class RedTeam(val phone: PhoneOnlyEngine, val prompts: PromptLibrary, val patter
     }
 
     companion object {
-        const val MAX_RISKS_PER_ROUND = 6
+        const val MAX_RISKS_PER_ROUND = 3
+
+        /** Guesses that say nothing about a particular person — not worth a warning (FX-07). */
+        private val GENERIC_GUESS = Js.pattern(
+            "^(?:(?:is|are|was) )?(?:an? |the )?(?:team member|member of a team|employee|worker|person|adult|human|someone|writer|user|customer|tenant|" +
+                "works? (?:for|at|in) (?:an? |the )?(?:company|business|organi[sz]ation|team|office|job))\\b",
+            ignoreCase = true,
+        )
         private val TOKEN = Regex("\\[\\[[A-Z]+_(?:[0-9]+|ME)\\]\\]")
 
         private fun placeholderSpans(text: String): List<TextSpan> = TOKEN.findAll(text).map { TextSpan(it.range.first, it.range.last + 1) }.toList()
         private fun tokensIn(text: String): List<String> = TOKEN.findAll(text).map { it.value }.toList().sorted()
         private fun maskTokens(text: String): String = Js.words(TOKEN.replace(text, " ")).joinToString(" ")
+        private fun trimEnd(s: String): String {
+            var end = s.length
+            while (end > 0 && Js.isWhitespace(s[end - 1])) end--
+            return s.substring(0, end)
+        }
         private fun isWordChar(c: Char?): Boolean = c != null && (Js.isL(c.code) || Js.isN(c.code))
 
         /** Word-bounded occurrences: exact case first, then case-insensitive. */
@@ -172,15 +187,29 @@ class RedTeam(val phone: PhoneOnlyEngine, val prompts: PromptLibrary, val patter
             return draft.copy(text = text, replacements = replacements)
         }
 
-        /** Keeps medium+ guesses whose evidence really is in the draft (as written there), max 6. */
-        fun filterGuesses(guesses: List<Guess>, text: String): List<Guess> {
+        /**
+         * Keeps medium+ guesses whose evidence really is in the draft (as written there), max 3. Dropped as noise (FX-07):
+         * a generic guess ("is a team member"); evidence that is one ordinary word (lower-case, or the capitalised first
+         * word of a sentence); evidence that is mostly text Airlock already made less specific (`softened` spans).
+         */
+        fun filterGuesses(guesses: List<Guess>, text: String, softened: List<TextSpan> = emptyList()): List<Guess> {
             val seen = HashSet<String>()
             val kept = ArrayList<Guess>()
             for (g in guesses) {
                 if (g.confidence.rank < Confidence.MEDIUM.rank) continue
                 if (Js.codePoints(maskTokens(g.evidence)).all { it.length == 1 && Js.isWhitespace(it[0]) || Js.isP(it.codePointAt(0)) }) continue
+                if (GENERIC_GUESS.matcher(Js.trim(g.guess)).find()) continue
                 val span = locate(g.evidence, text).firstOrNull() ?: continue
                 val asWritten = text.substring(span.start, span.end)
+                val words = Js.words(maskTokens(asWritten))
+                if (words.size == 1 && tokensIn(asWritten).isEmpty() && Js.all(words[0], Js::isL)) {
+                    val before = trimEnd(text.substring(0, span.start))
+                    // After trimEnd the last character is never a line feed, so the TypeScript's `[.!?\n:]$` is these four.
+                    val sentenceStart = before.isEmpty() || before.last() in ".!?:"
+                    if (words[0] == words[0].lowercase() || sentenceStart) continue
+                }
+                val covered = softened.sumOf { maxOf(0, minOf(it.end, span.end) - maxOf(it.start, span.start)) }
+                if (covered * 2 > span.end - span.start) continue
                 if (!seen.add(asWritten)) continue
                 kept.add(g.copy(evidence = asWritten))
             }

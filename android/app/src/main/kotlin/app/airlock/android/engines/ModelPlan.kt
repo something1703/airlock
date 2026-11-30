@@ -35,9 +35,9 @@ object Plans {
             Route.PHONE_ONLY -> ModelPlan(route, EngineMode.ONLY_ON_DEVICE, config.modelCloudQuick, "phone-system.v1", false)
             Route.PHONE_FIRST -> ModelPlan(route, EngineMode.PREFER_ON_DEVICE, config.modelCloudQuick, "phone-system.v1", false)
             Route.CLOUD_FIRST ->
-                if (config.armorExpected) ModelPlan(route, EngineMode.ONLY_IN_CLOUD, deep, "cloud-system.v1", true)
-                else ModelPlan(route, EngineMode.PREFER_IN_CLOUD, deep, "cloud-system.v1", false)
-            Route.CLOUD_ONLY -> ModelPlan(route, EngineMode.ONLY_IN_CLOUD, deep, "cloud-system.v1", false)
+                if (config.armorExpected) ModelPlan(route, EngineMode.ONLY_IN_CLOUD, deep, "cloud-system.v2", true)
+                else ModelPlan(route, EngineMode.PREFER_IN_CLOUD, deep, "cloud-system.v2", false)
+            Route.CLOUD_ONLY -> ModelPlan(route, EngineMode.ONLY_IN_CLOUD, deep, "cloud-system.v2", false)
         }
     }
 

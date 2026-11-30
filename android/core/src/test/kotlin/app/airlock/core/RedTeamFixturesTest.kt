@@ -30,7 +30,7 @@ class RedTeamFixturesTest {
 
     @Test fun matchesTheReferenceEngine() = runTest {
         val cases = Fixtures.element("redteam.json")["cases"].list
-        assertTrue(cases.size >= 47)
+        assertTrue(cases.size >= 49)
         val failures = ArrayList<String>()
         for (c in cases) {
             val name = c["name"].str

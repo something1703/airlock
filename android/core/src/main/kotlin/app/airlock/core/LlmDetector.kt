@@ -310,8 +310,9 @@ class LLMDetector(
                 has(words, "DOB", "BIRTH", "BIRTHDAY", "BIRTHDATE") -> PrivacyCategory.DATE
                 has(words, "PERSON", "NAME", "PEOPLE", "INDIVIDUAL") -> PrivacyCategory.PERSON
                 has(words, "ORG", "ORGANIZATION", "ORGANISATION", "COMPANY", "EMPLOYER", "INSTITUTION") -> PrivacyCategory.ORG
-                has(words, "LOCATION", "LOC", "PLACE", "ADDRESS", "CITY", "STREET") -> PrivacyCategory.LOCATION
+                // Contact before location: "EMAIL ADDRESS" is a contact, not a place.
                 has(words, "EMAIL", "PHONE", "CONTACT", "URL", "HANDLE") -> PrivacyCategory.CONTACT
+                has(words, "LOCATION", "LOC", "PLACE", "ADDRESS", "CITY", "STREET") -> PrivacyCategory.LOCATION
                 has(words, "PASSWORD", "SECRET", "PIN", "OTP") -> PrivacyCategory.SECRET
                 has(words, "ID", "NUMBER", "ACCOUNT") -> PrivacyCategory.ID
                 has(words, "DATE") -> PrivacyCategory.DATE

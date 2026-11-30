@@ -53,8 +53,10 @@ class ReceiptLedger(
         val recent = receipts.filter { it.createdAt >= iso }
         val byCategory = LinkedHashMap<String, Int>()
         val cats = PrivacyCategory.ALL.mapTo(HashSet()) { it.wire }
-        for (r in recent) for ((k, v) in r.counts) if (k in cats) byCategory[k] = (byCategory[k] ?: 0) + v
-        val generalised = recent.sumOf { it.counts["generalised"] ?: 0 }
+        // The same sealed text sent again (e.g. "what could Gemini guess?") is another request, not more details (UX-11).
+        val distinct = recent.distinctBy { it.outboundSha256 }
+        for (r in distinct) for ((k, v) in r.counts) if (k in cats) byCategory[k] = (byCategory[k] ?: 0) + v
+        val generalised = distinct.sumOf { it.counts["generalised"] ?: 0 }
         val onDeviceCount = synchronized(onDevice) { onDevice.count { it >= since } }
         return LedgerStats(
             requests = recent.size,
