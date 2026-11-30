@@ -1,5 +1,7 @@
 package app.airlock.android.ui.screens
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -58,8 +60,15 @@ val TASKS: List<Pair<Int, TaskKind>> = listOf(
 )
 
 @Composable
-fun TaskPills(selected: TaskKind, onSelect: (TaskKind) -> Unit) {
+fun TaskPills(selected: TaskKind, scroll: Boolean = false, onSelect: (TaskKind) -> Unit) {
     val a11y = stringResource(R.string.tasks_a11y)
+    // `scroll`: one line that scrolls sideways (Review's pinned bar must stay short).
+    if (scroll) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).semantics { contentDescription = a11y }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TASKS.forEach { (label, task) -> Pill(stringResource(label), task == selected, { onSelect(task) }) }
+        }
+        return
+    }
     Wrap(Modifier.semantics { contentDescription = a11y }) {
         TASKS.forEach { (label, task) -> Pill(stringResource(label), task == selected, { onSelect(task) }) }
     }

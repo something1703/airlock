@@ -1,5 +1,10 @@
 package app.airlock.android.ui.screens
 
+import app.airlock.android.ui.DisclosureRow
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -105,8 +110,55 @@ fun EvidenceScreen(session: AirlockSession) {
             H1(stringResource(R.string.ev_title))
             if (evidence != null) Sub(stringResource(R.string.ev_sub))
         }
-        if (evidence == null) Banner(Tone.INFO, stringResource(R.string.ev_none)) else EvidenceBody(evidence)
+        when {
+            evidence == null -> Banner(Tone.INFO, stringResource(R.string.ev_none))
+            evidence.mock -> MockEvidence(evidence)
+            else -> EvidenceBody(evidence)
+        }
     }
+}
+
+/**
+ * FX-11: the only report is a mock run, so the screen says results are still to come. The whole sample report, with
+ * its MOCK RUN banner, sits behind a collapsed row.
+ */
+@Composable
+private fun MockEvidence(e: Evidence) {
+    val c = LocalAirlock.current
+    var open by rememberSaveable { mutableStateOf(false) }
+    Card(Modifier.enter(0)) {
+        H2(stringResource(R.string.ev_pending_title))
+        Small(stringResource(R.string.ev_pending_body))
+    }
+    Column(Modifier.enter(1).fillMaxWidth().card(c, padding = 0.dp)) {
+        DisclosureRow(open, { open = !open }, Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.ev_sample_title), style = Type.bodyBold, color = c.text)
+                Small(stringResource(R.string.ev_sample_sub))
+            }
+        }
+    }
+    if (open) EvidenceBody(e)
+    MethodLine(stringResource(R.string.ev_method), e)
+}
+
+/** `prefix`, then the link to the method and code. */
+@Composable
+private fun MethodLine(prefix: String, e: Evidence) {
+    val c = LocalAirlock.current
+    val linkText = e.method.removePrefix("https://").removePrefix("http://").replace("/tree/main", "")
+    Text(
+        buildAnnotatedString {
+            append(prefix)
+            append(" ") // aapt trims a trailing space in the resource
+            if (e.method.startsWith("https://")) {
+                withLink(LinkAnnotation.Url(e.method, TextLinkStyles(SpanStyle(color = c.seal, textDecoration = TextDecoration.Underline)))) { append(linkText) }
+            } else append(linkText)
+            append(".")
+        },
+        style = Type.small,
+        color = c.text2,
+    )
 }
 
 @Composable
@@ -163,19 +215,7 @@ private fun EvidenceBody(e: Evidence) {
         DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale).format(Instant.parse(e.createdAt).atZone(ZoneId.systemDefault()))
     }.getOrDefault(e.createdAt)
     val footer = pluralStringResource(R.plurals.ev_footer, e.n, e.n, langs, date, e.dataset, e.split)
-    val linkText = e.method.removePrefix("https://").removePrefix("http://").replace("/tree/main", "")
-    Text(
-        buildAnnotatedString {
-            append(footer)
-            append(" ") // aapt trims a trailing space in the resource
-            if (e.method.startsWith("https://")) {
-                withLink(LinkAnnotation.Url(e.method, TextLinkStyles(SpanStyle(color = c.seal, textDecoration = TextDecoration.Underline)))) { append(linkText) }
-            } else append(linkText)
-            append(".")
-        },
-        style = Type.small,
-        color = c.text2,
-    )
+    MethodLine(footer, e)
 }
 
 /** A dashed hairline instead of the solid one: this card holds mock numbers. */

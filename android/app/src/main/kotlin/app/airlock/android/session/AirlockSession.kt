@@ -9,6 +9,8 @@ import app.airlock.android.store.StoredTurn
 import app.airlock.android.store.TaskDto
 import app.airlock.android.store.ThreadRecord
 import app.airlock.android.store.routeOf
+import app.airlock.core.Js
+import app.airlock.core.ReviewReason
 import app.airlock.core.ANALYSIS_OPTIONS
 import app.airlock.core.Action
 import app.airlock.core.AnswerEvent
@@ -110,7 +112,13 @@ data class Review(
     val failed: Boolean,
     /** `System.nanoTime()` when sealing started (elapsed timer). */
     val startedAtNanos: Long,
-)
+    /** FX-07: in rules-only mode the user ticked "I've read this and it's safe to send". */
+    val acknowledged: Boolean = false,
+) {
+    /** Rules only (no on-device model): rules can't find names, so sending waits for the user's confirmation (FX-07). */
+    val rulesOnly: Boolean get() = result?.reasons?.any { it is ReviewReason.PhoneUnavailable } == true
+    val needsAck: Boolean get() = rulesOnly && !acknowledged
+}
 
 data class State(
     val screen: Screen,
@@ -400,7 +408,17 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
         reseal(r.overrides, r.accepted.filter { it.id != risk.id } + risk)
     }
 
+    /** Undo a red-team rewrite Airlock applied by default (FX-07): the original wording goes back and the card is not shown again. */
+    fun undoRisk(risk: Risk) {
+        val r = current.review ?: return
+        setReview { it.copy(dismissed = it.dismissed + risk.id) }
+        reseal(r.overrides, r.accepted.filter { it.id != risk.id })
+    }
+
     fun dismissRisk(risk: Risk) = setReview { it.copy(dismissed = it.dismissed + risk.id) }
+
+    /** The rules-only confirmation on Review (FX-07). */
+    fun acknowledgeRulesOnly(read: Boolean) = setReview { it.copy(acknowledged = read) }
 
     fun pendingRisks(r: Review? = current.review): List<Risk> {
         val res = r?.result ?: return emptyList()
@@ -422,6 +440,8 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
         val r = current.review ?: return false
         val result = r.result ?: return false
         if (result.redTeamPending == true) return false
+        // Rules only: nothing leaves until the user has confirmed they read it (FX-07).
+        if (r.needsAck) return false
         val gate = EgressGate(services.patterns, current.vault)
         val draft = RedTeam.applyRisks(r.accepted, result.draft)
         val sealed = try {
@@ -620,13 +640,6 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
             return line.substring(0, 1).uppercase() + line.substring(1)
         }
 
-        private val NOUNS = mapOf(
-            "PERSON" to "someone", "ORG" to "an organisation", "LOC" to "a place", "CONTACT" to "a contact", "ID" to "an ID", "DATE" to "a date",
-            "HEALTH" to "a health detail", "SECRET" to "a code",
-        )
-        private val STOP = Regex("^(a|an|the|at|to|of|and|or|in|on|for|with|my|your)$", RegexOption.IGNORE_CASE)
-
-        /** First few words of the sealed text, placeholders replaced by plain nouns (title.v1 on device refines it). */
         /** Thread title for a conversation that has no sealed text yet: the task, never the user's words (titles can sync). */
         fun localTitle(task: TaskKind): String = when (task) {
             TaskKind.Summary -> "Summary of a message"
@@ -639,15 +652,25 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
             TaskKind.Custom -> "Conversation"
         }
 
+        // The TypeScript regexes have no `u` flag: `\b`, `\d` and `/i` are ASCII, `\s` is the JavaScript set. Spelled out here
+        // so the JVM (unit tests) and Android's ICU regex engine agree.
+        private val TITLE_TOKEN = Regex("(?:(?<![A-Za-z0-9_])(?:[Aa][Tt]|[Ii][Nn]|[Oo][Nn]|[Tt][Oo]|[Ff][Rr][Oo][Mm]|[Ww][Ii][Tt][Hh]|[Ff][Oo][Rr]|[Oo][Ff]|[Nn][Ee][Aa][Rr]|[Bb][Yy])${Js.WS}+)?\\[\\[[A-Za-z]+_(?:[0-9]+|[Mm][Ee])]]")
+        private val TITLE_PUNCT = Regex("[^\\p{L}\\p{N}' ]+")
+        private val GREETINGS = setOf("hi", "hello", "hey", "dear", "team", "all", "everyone", "regards", "thanks")
+        private val TRAILING = setOf("a", "an", "the", "at", "to", "of", "and", "or", "in", "on", "for", "with", "my", "your", "since", "has", "is", "was", "been")
+        private fun asciiLower(w: String): String = buildString(w.length) { for (ch in w) append(if (ch in 'A'..'Z') ch + 32 else ch) }
+
+        /**
+         * First few words of the sealed text (port of web `titleFrom`; title.v1 on device refines it). Placeholders are
+         * dropped, not spelled out ("Hi someone the heater at a place" read badly), and so is a greeting.
+         */
         fun titleFrom(sealed: String): String {
-            val words = sealed.replace("[[PERSON_ME]]", "me")
-                .replace(Regex("\\[\\[([A-Z]+)_\\d+]]")) { NOUNS[it.groupValues[1]] ?: "something" }
-                .replace(Regex("[^\\p{L}\\p{N}' ]+"), " ")
-                .split(Regex("\\s+")).filter { it.isNotEmpty() }
-            val head = words.take(7).toMutableList()
-            while (head.size > 1 && STOP.matches(head.last())) head.removeAt(head.size - 1)
+            val words = TITLE_PUNCT.replace(TITLE_TOKEN.replace(sealed, " "), " ").split(' ').filterTo(ArrayList()) { it.isNotEmpty() }
+            while (words.size > 1 && asciiLower(words[0]) in GREETINGS) words.removeAt(0)
+            val head = words.take(6).toMutableList()
+            while (head.size > 1 && asciiLower(head.last()) in TRAILING) head.removeAt(head.size - 1)
             val t = head.joinToString(" ")
-            return if (t.isEmpty()) "Sealed request" else t.substring(0, 1).uppercase() + t.substring(1)
+            return if (t.length >= 3) t.substring(0, 1).uppercase() + t.substring(1) else "New conversation"
         }
 
         fun historyOf(thread: Thread?): SealedHistory {

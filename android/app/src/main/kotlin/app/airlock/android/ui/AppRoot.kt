@@ -1,5 +1,10 @@
 package app.airlock.android.ui
 
+import app.airlock.android.ui.screens.ReviewActionBar
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
@@ -98,6 +103,14 @@ fun AppRoot(session: AirlockSession) {
     val still = reduceMotion()
     val haptics = LocalHapticFeedback.current
     var door by remember { mutableStateOf(false) }
+    // Height of Review's pinned action bar, so the scrolling content can end above it.
+    var barHeight by remember { mutableIntStateOf(0) }
+    val seal = {
+        if (!door) {
+            door = true
+            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(c.bg)) {
         if (!s.loaded) {
@@ -128,16 +141,12 @@ fun AppRoot(session: AirlockSession) {
                     label = "screen",
                 ) { k ->
                     val scroll = rememberScrollState()
-                    ScreenScroll(scroll) {
-                        val screen = if (k.startsWith("thread:")) Screen.THREAD else Screen.valueOf(k)
+                    val screen = if (k.startsWith("thread:")) Screen.THREAD else Screen.valueOf(k)
+                    val bar = if (screen == Screen.REVIEW && s.review?.result != null && s.review?.failed != true) with(LocalDensity.current) { barHeight.toDp() } else 0.dp
+                    ScreenScroll(scroll, extraBottom = bar) {
                         when (screen) {
                             Screen.ASK -> AskScreen(session, s)
-                            Screen.REVIEW -> ReviewScreen(session, s) {
-                                if (!door) {
-                                    door = true
-                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                }
-                            }
+                            Screen.REVIEW -> ReviewScreen(session, s)
                             Screen.THREAD -> ThreadScreen(session, s, scroll)
                             Screen.LEDGER -> LedgerScreen(session, s)
                             Screen.VAULT -> VaultScreen(session, s)
@@ -147,6 +156,7 @@ fun AppRoot(session: AirlockSession) {
                         }
                     }
                 }
+                if (s.screen == Screen.REVIEW) ReviewActionBar(session, s, seal, Modifier.align(Alignment.BottomCenter).onSizeChanged { barHeight = it.height })
                 if (door) SealDoor()
                 LaunchedEffect(door) {
                     if (!door) return@LaunchedEffect
@@ -170,7 +180,7 @@ fun AppRoot(session: AirlockSession) {
 }
 
 @Composable
-private fun ScreenScroll(scroll: ScrollState, content: @Composable () -> Unit) {
+private fun ScreenScroll(scroll: ScrollState, extraBottom: Dp = 0.dp, content: @Composable () -> Unit) {
     // Status-bar inset outside the scroll, so content never slides under the clock.
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).imePadding(), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -178,7 +188,7 @@ private fun ScreenScroll(scroll: ScrollState, content: @Composable () -> Unit) {
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
                 .verticalScroll(scroll)
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp + extraBottom),
         ) { content() }
     }
 }
