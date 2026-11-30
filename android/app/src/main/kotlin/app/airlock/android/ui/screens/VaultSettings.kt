@@ -152,6 +152,7 @@ fun SettingsScreen(session: AirlockSession, s: State) {
             )
             Small(stringResource(R.string.settings_pref_note))
         }
+        PrivateToolsSettings(session, s, Modifier.enter(2))
         EvidenceLink({ session.go(Screen.EVIDENCE) }, Modifier.enter(2))
         Card(Modifier.enter(3)) {
             H2(stringResource(R.string.settings_honest_title))

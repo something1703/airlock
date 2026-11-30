@@ -311,6 +311,54 @@
     <string name="copy_a11y">Copy the answer</string>
     <string name="try_again">Try again</string>
 
+    <!-- Private tools with consent (F-23) -->
+    <string name="task_meeting">Propose a meeting time</string>
+    <string name="tool_today">Today\'s date</string>
+    <string name="tool_free_time">Your free time</string>
+    <string name="tool_role">A placeholder\'s role</string>
+    <string name="tool_unknown">A tool Airlock doesn\'t have</string>
+    <string name="consent_kicker">Gemini is asking first</string>
+    <string name="consent_allow">Allow once</string>
+    <string name="consent_deny">Don\'t allow</string>
+    <string name="consent_always">Always allow</string>
+    <string name="consent_always_a11y">Always allow this without asking: %1$s</string>
+    <string name="consent_note">Airlock checks the result for private details before it goes back to Gemini.</string>
+    <string name="consent_waiting">Gemini is waiting for your answer below.</string>
+    <string name="tool_log_a11y">Private tools Gemini asked for</string>
+    <string name="tool_status_asking">Waiting for you</string>
+    <string name="tool_status_shared">Shared</string>
+    <string name="tool_status_declined">You said no</string>
+    <string name="tool_status_withheld">Withheld: it held a private detail</string>
+    <string name="tool_status_invalid">Not available</string>
+    <string name="tool_status_limit">Stopped: too many requests</string>
+    <string name="tool_shared_exactly">Exactly what went back to Gemini:</string>
+    <string name="meeting_hint_phone_only">Answers stay on this phone, so Gemini can\'t ask for your free time. Change “Where answers come from” in Settings to use it.</string>
+    <string name="meeting_hint_calendar">Gemini can ask for your free time from the calendar you imported. You\'ll be asked first, and only free times are shared.</string>
+    <string name="meeting_hint_sample">Gemini can ask for your free time from the sample calendar (fictional). You\'ll be asked first, and only free times are shared.</string>
+    <string name="meeting_hint_none">Gemini will suggest times without your calendar. To share real free times, import an .ics file. It never leaves this phone.</string>
+    <string name="meeting_hint_import">Import…</string>
+    <string name="tools_title">Private tools</string>
+    <string name="tools_body">When it helps, Gemini can ask for a few facts that stay on this phone: today\'s date, the role behind a placeholder, or your free time. You decide each time. Airlock checks every answer for private details before it goes back.</string>
+    <string name="tools_cal_none">No calendar imported</string>
+    <string name="tools_cal_sample">Sample calendar (fictional)</string>
+    <string name="tools_cal_yours">Your calendar</string>
+    <string name="tools_cal_none_body">Import an .ics file to let Gemini suggest meeting times. It\'s read on this phone and stored encrypted here. It\'s never uploaded.</string>
+    <plurals name="tools_cal_summary">
+        <item quantity="one">%1$d busy time · imported %2$s · event names, places and people were never read.</item>
+        <item quantity="other">%1$d busy times · imported %2$s · event names, places and people were never read.</item>
+    </plurals>
+    <string name="tools_cal_off">The free-time tool is switched off for now.</string>
+    <string name="tools_import">Import .ics file…</string>
+    <string name="tools_replace">Replace calendar…</string>
+    <string name="tools_use_sample">Use a sample calendar</string>
+    <string name="tools_remove">Remove calendar</string>
+    <string name="tools_too_large">That file is too large or couldn\'t be read. Export a smaller calendar (5 MB at most).</string>
+    <string name="tools_imported">Calendar imported. Only busy times were kept.</string>
+    <string name="tools_no_events">Airlock couldn\'t find any events in that file. Choose an .ics calendar export.</string>
+    <string name="tools_sample_loaded">Sample calendar loaded. It\'s fictional.</string>
+    <string name="tools_always_allowed">Always allowed: %1$s.</string>
+    <string name="tools_ask_every_time">Ask me every time</string>
+
     <!-- Proof: "Is this a scam?" (F-30 to F-32, FX-06). Airlock helps check; it never claims to be sure. -->
     <string name="ask_check_scam">Check if this is a scam</string>
     <string name="proof_title">Proof</string>

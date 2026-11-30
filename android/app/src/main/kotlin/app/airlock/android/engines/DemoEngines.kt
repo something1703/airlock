@@ -3,6 +3,14 @@ package app.airlock.android.engines
 import app.airlock.core.AnswerQuality
 import app.airlock.core.ClaimCheckEngine
 import app.airlock.core.MockClaimCheckEngine
+import app.airlock.core.Answers
+import app.airlock.core.JsJson
+import app.airlock.core.MockToolEngine
+import app.airlock.core.ToolCall
+import app.airlock.core.ToolEngine
+import app.airlock.core.ToolName
+import app.airlock.core.ToolScriptStep
+import app.airlock.core.Tools
 import app.airlock.core.EngineChunk
 import app.airlock.core.EngineProvider
 import app.airlock.core.EngineResult
@@ -77,8 +85,39 @@ object DemoEngines {
 
     fun provider(pace: Boolean = true): EngineProvider = Provider(phone(pace), pace)
 
+    /**
+     * Demo function calling (port of `demoToolEngine` on the web): "Propose a meeting time" asks for today's date and next
+     * week's free time in one turn, so both consent cards show, then drafts with whatever the user allowed. Other reply
+     * tasks answer straight away.
+     */
+    fun toolEngine(pace: Boolean = true): MockToolEngine = MockToolEngine("gemini-demo") { round, input ->
+        if (!input.task.instruction.contains(Answers.MEETING_TONE)) {
+            if (pace) delay(700)
+            return@MockToolEngine ToolScriptStep(text = REPLY)
+        }
+        if (round == 0) {
+            if (pace) delay(600)
+            val monday = Tools.nextMonday(System.currentTimeMillis(), java.time.ZoneId.systemDefault().id)
+            val calls = ArrayList<ToolCall>()
+            calls.add(ToolCall("demo-1", "today_context", emptyMap()))
+            if (input.declarations.any { it.name == ToolName.FIND_FREE_SLOTS }) {
+                calls.add(ToolCall("demo-2", "find_free_slots", mapOf("start_date" to monday.toString(), "end_date" to monday.plusDays(4).toString(), "min_minutes" to 60.0, "max_results" to 3.0)))
+            }
+            return@MockToolEngine ToolScriptStep(calls = calls)
+        }
+        if (pace) delay(400)
+        val slots = input.results.firstNotNullOfOrNull { r ->
+            runCatching { ((JsJson.parse(r.sealed.value) as? Map<*, *>)?.get("slots") as? List<*>)?.filterIsInstance<String>() }.getOrNull()?.takeIf { it.isNotEmpty() }
+        }.orEmpty()
+        val body = if (slots.size >= 2) "Could we meet next week to sort out the heater at [[LOC_1]]? I'm free ${slots[0]} or ${slots[1]} — whichever suits you."
+        else "Could we find a time next week to sort out the heater at [[LOC_1]]? I'm flexible — let me know a day and time that suits you, and I'll make it work."
+        ToolScriptStep(text = "Here's a reply proposing a meeting:\n\nHi [[PERSON_1]],\n\n$body\n\nThanks,\n[[PERSON_ME]]")
+    }
+
     private class Provider(override val phone: PhoneOnlyEngine, private val pace: Boolean) : EngineProvider {
         val engines = Route.entries.associateWith { DemoSealedEngine(it, pace) }
+        private val toolEngine = toolEngine(pace)
+        override fun tools(quality: AnswerQuality): ToolEngine = toolEngine
         override val claimCheck: ClaimCheckEngine = MockClaimCheckEngine { sealed, ctx ->
             if (pace) delay(900)
             ProofSamples.demoClaimCheck(sealed.value, ctx)

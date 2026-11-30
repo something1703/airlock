@@ -113,8 +113,9 @@ fun ThreadScreen(session: AirlockSession, s: State, scroll: ScrollState) {
     var confirmDelete by rememberSaveable(thread.id) { mutableStateOf(false) }
     var followUp by rememberSaveable(thread.id) { mutableStateOf("") }
     val last = thread.turns.lastOrNull() as? Turn.Assistant
+    val asking = s.consents.filter { it.threadId == thread.id }
     // Keep the newest words in view while the answer streams in.
-    LaunchedEffect(thread.turns.size, last?.text?.length, last?.status) {
+    LaunchedEffect(thread.turns.size, last?.text?.length, last?.status, asking.size) {
         if (last != null) scroll.animateScrollTo(scroll.maxValue)
     }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -138,9 +139,11 @@ fun ThreadScreen(session: AirlockSession, s: State, scroll: ScrollState) {
         thread.turns.forEach { t ->
             when (t) {
                 is Turn.User -> UserBubble(t, thread, labels)
-                is Turn.Assistant -> AssistantBubble(t, labels)
+                is Turn.Assistant -> AssistantBubble(t, labels, waitingForYou = t.status == Turn.Status.STREAMING && asking.isNotEmpty())
             }
         }
+        // Gemini asked for a private tool: the answer waits here until the user decides.
+        asking.forEachIndexed { i, consent -> ConsentCard(session, consent, i) }
         if (thread.scrub) {
             PasteBack(session, thread)
             return@Column
@@ -203,7 +206,7 @@ private fun UserBubble(turn: Turn.User, thread: Thread, labels: Labels) {
 }
 
 @Composable
-private fun AssistantBubble(turn: Turn.Assistant, labels: Labels) {
+private fun AssistantBubble(turn: Turn.Assistant, labels: Labels, waitingForYou: Boolean = false) {
     val c = LocalAirlock.current
     val o = turn.outcome
     val streaming = turn.status == Turn.Status.STREAMING
@@ -214,12 +217,14 @@ private fun AssistantBubble(turn: Turn.Assistant, labels: Labels) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (turn.pasted != null) PastedBadge() else RouteBadge(o, streaming, turn.status == Turn.Status.ERROR)
+        ToolLog(turn.tools)
         when {
             turn.status == Turn.Status.ERROR -> Banner(Tone.RISK, errorText(turn.error))
             turn.segments.isNotEmpty() -> Column {
                 FlowText(restoredSegs(turn.segments, labels), markdown = true)
                 if (streaming) Caret()
             }
+            waitingForYou -> Small(stringResource(R.string.consent_waiting))
             else -> TypingDots(stringResource(R.string.typing_a11y))
         }
         if (o != null) ReceiptLine(o, turn.text)

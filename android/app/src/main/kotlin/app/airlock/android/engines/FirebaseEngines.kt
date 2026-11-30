@@ -22,6 +22,21 @@ import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.RequestOptions
 import com.google.firebase.ai.type.Tool
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.FunctionDeclaration
+import com.google.firebase.ai.type.FunctionResponsePart
+import com.google.firebase.ai.type.Schema
+import app.airlock.core.ToolCall
+import app.airlock.core.ToolDeclaration
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
 import app.airlock.core.GroundingSource
 import app.airlock.core.GroundingSupportRef
 import com.google.firebase.ai.type.content
@@ -117,6 +132,38 @@ class FirebaseModelCaller(app: FirebaseApp, private val config: AppConfig) : Mod
         return GroundedPiece(r.text ?: "", r.inferenceSource == InferenceSource.ON_DEVICE, sources, supports, meta?.searchEntryPoint?.renderedContent, meta?.webSearchQueries.orEmpty())
     }
 
+    /**
+     * Function calling, cloud only (plain cloud `generativeModel` overload: no on-device provider exists for this chat).
+     * Only plain `FunctionDeclaration`s are passed — never an `AutoFunctionDeclaration` — so the SDK's `Chat` cannot run a
+     * tool itself: it auto-executes only calls that `GenerativeModel.hasFunction` finds among the auto declarations
+     * (firebase-ai 18.2.0, docs/API-NOTES.md §6c). Calls come back to Airlock for consent and the egress gate. `Chat`
+     * keeps the model's own content (with its function-call parts) in history, which multi-turn function calling needs.
+     */
+    override fun toolSession(model: String, system: String, declarations: List<ToolDeclaration>, maxOutputTokens: Int?): ToolSession {
+        val functions = declarations.map { d ->
+            FunctionDeclaration(
+                d.name.wire, d.description,
+                d.properties.mapValues { (_, p) -> if (p.type == "integer") Schema.integer(p.description) else Schema.string(p.description) },
+                d.properties.keys.filter { it !in d.required },
+            )
+        }
+        val chat = ai.generativeModel(
+            modelName = model,
+            generationConfig = maxOutputTokens?.let { n -> generationConfig { this.maxOutputTokens = n } },
+            tools = listOf(Tool.functionDeclarations(functions)),
+            systemInstruction = content { text(system) },
+            requestOptions = RequestOptions(timeoutInMillis = config.cloudTimeoutMs),
+        ).startChat()
+        fun reply(r: GenerateContentResponse) = ToolReply(
+            r.text ?: "", r.functionCalls.map { c -> ToolCall(c.id, c.name, c.args.mapValues { plain(it.value) }) }, r.inferenceSource == InferenceSource.ON_DEVICE,
+        )
+        return object : ToolSession {
+            override suspend fun send(text: String): ToolReply = reply(chat.sendMessage(text))
+            override suspend fun respond(results: List<ToolResultOut>): ToolReply =
+                reply(chat.sendMessage(Content("user", results.map { FunctionResponsePart(it.name, responseObject(it.json), it.id) })))
+        }
+    }
+
     /** Starts (or joins) the Gemini Nano download. Must follow a user action (the button in Onboarding/Settings). */
     fun download(): Flow<DownloadEvent> {
         var total = 0L
@@ -144,6 +191,21 @@ class FirebaseModelCaller(app: FirebaseApp, private val config: AppConfig) : Mod
             // Warm-up is an optimisation only.
         }
     }
+}
+
+/** A function call's JSON argument as a plain value (string, number, boolean, null, list or map): untrusted input. */
+private fun plain(e: JsonElement): Any? = when (e) {
+    is JsonNull -> null
+    is JsonPrimitive -> if (e.isString) e.content else e.booleanOrNull ?: e.doubleOrNull ?: e.content
+    is JsonArray -> e.map(::plain)
+    is JsonObject -> e.mapValues { plain(it.value) }
+}
+
+/** Sealed JSON → the `response` object of a function response (always an object, as the API requires). */
+private fun responseObject(json: String): JsonObject = try {
+    Json.parseToJsonElement(json).let { v -> v as? JsonObject ?: buildJsonObject { put("result", v) } }
+} catch (_: Exception) {
+    buildJsonObject { put("result", JsonPrimitive(json)) }
 }
 
 /** Firebase AI Logic implementation of every engine (the app's live [app.airlock.core.EngineProvider]). */

@@ -9,6 +9,7 @@ import app.airlock.core.EngineProvider
 import app.airlock.core.PatternDetector
 import app.airlock.core.PhoneAvailability
 import app.airlock.core.PromptLibrary
+import app.airlock.core.ToolName
 import kotlinx.coroutines.flow.Flow
 
 /** Which engines are behind the UI. */
@@ -24,7 +25,13 @@ enum class AppMode {
 enum class DemoReason { REQUESTED, NO_FIREBASE }
 
 /** User preferences (not sensitive; kept outside the encrypted store). */
-data class Prefs(val dial: DialPreset = DialPreset.BALANCED, val preference: AnswerPreference = AnswerPreference.AUTO, val onboarded: Boolean = false)
+data class Prefs(
+    val dial: DialPreset = DialPreset.BALANCED, val preference: AnswerPreference = AnswerPreference.AUTO, val onboarded: Boolean = false,
+    /** Back up sealed history (only turns that already went to Gemini) to Firestore. */
+    val backup: Boolean = true,
+    /** Private tools the user chose "Always allow" for (no consent card). */
+    val toolsAlwaysAllow: Set<ToolName> = emptySet(),
+)
 
 /** Where [Prefs] live. */
 interface PrefsStore {

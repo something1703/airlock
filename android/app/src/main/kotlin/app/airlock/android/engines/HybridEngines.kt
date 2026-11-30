@@ -24,6 +24,12 @@ import app.airlock.core.SealedEngine
 import app.airlock.core.SealedHistory
 import app.airlock.core.SealedText
 import app.airlock.core.TaskSpec
+import app.airlock.core.SealedToolResponse
+import app.airlock.core.ToolCall
+import app.airlock.core.ToolChat
+import app.airlock.core.ToolDeclaration
+import app.airlock.core.ToolEngine
+import app.airlock.core.ToolTurn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -48,6 +54,18 @@ data class GroundedPiece(
     val webSearchQueries: List<String> = emptyList(),
 )
 
+/** One model turn of a function-calling chat: its text and the calls it asked for (arguments are untrusted plain values). */
+data class ToolReply(val text: String, val calls: List<ToolCall>, val onDevice: Boolean)
+
+/** A function response on its way back to the model: `json` is the value of a gate-checked sealed tool result (INV-5). */
+data class ToolResultOut(val id: String?, val name: String, val json: String)
+
+/** One cloud chat with function declarations. It only returns the model's calls: nothing in it ever runs a tool. */
+interface ToolSession {
+    suspend fun send(text: String): ToolReply
+    suspend fun respond(results: List<ToolResultOut>): ToolReply
+}
+
 /**
  * The thin seam over Firebase AI Logic. [FirebaseModelCaller] is the only implementation that talks to the SDK;
  * tests script this interface to exercise routing, the fallback chain and the stream guards without a network.
@@ -67,6 +85,9 @@ interface ModelCaller {
 
     /** One cloud-only call with the Google Search tool, on a rendered `claimcheck.v1` prompt (sealed claim + fixed words only). */
     suspend fun grounded(model: String, text: String, maxOutputTokens: Int?): GroundedPiece = throw EngineError(EngineErrorCode.OTHER, "grounding-unsupported")
+
+    /** A new cloud-only function-calling chat (one per sealed request, INV-4). */
+    fun toolSession(model: String, system: String, declarations: List<ToolDeclaration>, maxOutputTokens: Int?): ToolSession = throw EngineError(EngineErrorCode.OTHER, "tools-unsupported")
 }
 
 /**
@@ -82,6 +103,71 @@ class HybridEngines(
     override val phone: PhoneOnlyEngine = HybridPhoneEngine(caller, online)
     override fun sealed(route: Route, quality: AnswerQuality): SealedEngine = HybridSealedEngine(caller, config, prompts, Plans.planFor(route, config, quality), online)
     override val claimCheck: ClaimCheckEngine = HybridClaimCheckEngine(caller, config, prompts, online)
+    override fun tools(quality: AnswerQuality): ToolEngine = HybridToolEngine(caller, config, prompts, Plans.planFor(Route.CLOUD_ONLY, config, quality), online)
+}
+
+/**
+ * Private tools (function calling): always cloud-only, because a function response can't be answered on device. Accepts
+ * only [SealedText] and [SealedToolResponse] (INV-1, INV-5). The engine never runs a tool: calls come back to
+ * `Tools.runToolLoop`, which asks the user and seals every result first.
+ */
+class HybridToolEngine(
+    private val caller: ModelCaller,
+    private val config: AppConfig,
+    private val prompts: PromptLibrary,
+    private val plan: ModelPlan,
+    private val online: () -> Boolean,
+) : ToolEngine {
+    override val route: Route get() = plan.route
+    override fun chat(declarations: List<ToolDeclaration>, addendum: String): ToolChat = Chat(declarations, addendum)
+
+    /**
+     * One chat per sealed request (INV-4). The first turn may fall back to `model_cloud_fallback` (nothing has been said
+     * yet); later turns stay on the model that started, whose chat history holds its own function-call parts.
+     */
+    private inner class Chat(private val declarations: List<ToolDeclaration>, private val addendum: String) : ToolChat {
+        private var session: ToolSession? = null
+        private var model = ""
+
+        override suspend fun send(sealed: SealedText, task: TaskSpec, history: SealedHistory?, onText: ((String) -> Unit)?): ToolTurn {
+            val text = prompts.cloudUserTurn(sealed, task, history)
+            val system = prompts.template(plan.instructionsId) + "\n\n" + addendum
+            var last: EngineError? = null
+            for (m in Plans.modelChain(plan, config)) {
+                try {
+                    val s = caller.toolSession(m, system, declarations, task.maxOutputTokens)
+                    val turn = turn(m, onText) { s.send(text) }
+                    session = s
+                    model = m
+                    return turn
+                } catch (e: EngineError) {
+                    last = e
+                    if (!e.isTransientCloud) throw e
+                }
+            }
+            throw last ?: EngineError(EngineErrorCode.SERVICE_UNAVAILABLE)
+        }
+
+        override suspend fun respond(results: List<SealedToolResponse>, onText: ((String) -> Unit)?): ToolTurn {
+            val s = session ?: throw EngineError(EngineErrorCode.OTHER, "respond-before-send")
+            return turn(model, onText) { s.respond(results.map { ToolResultOut(it.id, it.name, it.sealed.value) }) }
+        }
+
+        private suspend fun turn(model: String, onText: ((String) -> Unit)?, call: suspend () -> ToolReply): ToolTurn {
+            val reply = try {
+                withTimeout(config.cloudTimeoutMs) { call() }
+            } catch (e: TimeoutCancellationException) {
+                throw EngineError(EngineErrorCode.SERVICE_UNAVAILABLE, "timeout")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw ErrorMapper.map(e, online)
+            }
+            if (reply.onDevice) throw EngineError(EngineErrorCode.OTHER, "tool-turn-on-device")
+            if (reply.text.isNotEmpty()) onText?.invoke(reply.text)
+            return ToolTurn(reply.text, reply.calls, model, false)
+        }
+    }
 }
 
 /**

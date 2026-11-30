@@ -58,6 +58,18 @@ import app.airlock.core.SealedHistory
 import app.airlock.core.SealedText
 import app.airlock.core.SealedTurn
 import app.airlock.core.TaskKind
+import app.airlock.core.CalendarData
+import app.airlock.core.ConsentBroker
+import app.airlock.core.ConsentDecision
+import app.airlock.core.ToolActivity
+import app.airlock.core.ToolContext
+import app.airlock.core.ToolName
+import app.airlock.core.ToolSetup
+import app.airlock.core.ToolStatus
+import app.airlock.core.Tools
+import app.airlock.android.store.StoredCalendar
+import app.airlock.android.store.StoredTool
+import kotlinx.coroutines.CompletableDeferred
 import app.airlock.core.UserOverride
 import app.airlock.core.VaultEntry
 import kotlinx.coroutines.CancellationException
@@ -97,6 +109,8 @@ sealed interface Turn {
         val local: Boolean = false,
         /** F-27: the text the user pasted (placeholders) before it was restored on this device. Null for model answers. */
         val pasted: String? = null,
+        /** Private tool calls made for this answer. */
+        val tools: List<ToolActivity> = emptyList(),
     ) : Turn
 
     enum class Status { STREAMING, DONE, ERROR }
@@ -133,6 +147,12 @@ data class Review(
     val rulesOnly: Boolean get() = result?.reasons?.any { it is ReviewReason.PhoneUnavailable } == true
     val needsAck: Boolean get() = rulesOnly && !acknowledged
 }
+
+/** What the UI shows about the imported calendar (never its contents). */
+data class CalendarInfo(val events: Int, val skipped: Int, val importedAt: Long, val sample: Boolean)
+
+/** A tool call waiting for the user's decision (shown as a consent card in its conversation). */
+data class PendingConsent(val id: String, val threadId: String, val tool: ToolName, val title: String, val shares: String)
 
 /**
  * Proof mode ("Is this a scam?"). Memory only: the raw message, red flags and Gemini's grounded findings are never
@@ -178,6 +198,8 @@ data class State(
     /** F-25 results by conversation id. */
     val guesses: Map<String, GuessState> = emptyMap(),
     val proof: ProofState? = null,
+    val calendar: CalendarInfo? = null,
+    val consents: List<PendingConsent> = emptyList(),
 )
 
 class AirlockSession(val services: Services, private val scope: CoroutineScope) {
@@ -209,6 +231,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
         ledger = newLedger(services.stores.receipts())
         val threads = loadThreads(vault)
         set { it.copy(vault = vault, threads = threads, receipts = ledger.receipts, loaded = true) }
+        runCatching { services.stores.loadCalendar() }.getOrNull()?.let { setCalendar(it.data, it.sample) }
         services.stores.purgeCaptures(services.config.rawPurgeDays)
         refreshAvailability()
     }
@@ -280,6 +303,76 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
     fun saveVault(vault: List<VaultEntry>) {
         services.stores.saveVault(vault)
         set { it.copy(vault = vault) }
+    }
+
+    // MARK: Private tools
+
+    private var calendarData: CalendarData? = null
+    private val consentWaiters = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<ConsentDecision>>()
+
+    private fun setCalendar(data: CalendarData?, sample: Boolean) {
+        calendarData = data
+        set { it.copy(calendar = data?.let { d -> CalendarInfo(d.events.size, d.skipped, d.importedAt, sample) }) }
+    }
+
+    /**
+     * Imports an .ics file's text. Parsed here; only busy times are kept (titles, places and people are never read) and
+     * stored encrypted on this phone. Nothing is uploaded. Returns false if no events were found.
+     */
+    fun importCalendar(icsText: String, sample: Boolean = false): Boolean {
+        val data = Tools.parseIcs(icsText)
+        if (data.events.isEmpty()) return false
+        runCatching { services.stores.saveCalendar(StoredCalendar(data, sample)) }
+        setCalendar(data, sample)
+        return true
+    }
+
+    /** Loads the built-in fictional calendar (for trying "Propose a meeting time"). */
+    fun useSampleCalendar(): Boolean = importCalendar(SampleCalendar.ics(System.currentTimeMillis(), java.time.ZoneId.systemDefault().id), sample = true)
+
+    fun removeCalendar() {
+        runCatching { services.stores.deleteCalendar() }
+        setCalendar(null, false)
+    }
+
+    /** The consent card's buttons. "Always" also skips the card for this tool from now on. */
+    fun answerConsent(id: String, decision: ConsentDecision, always: Boolean = false) {
+        val pending = current.consents.firstOrNull { it.id == id }
+        if (always && pending != null && decision == ConsentDecision.ALLOW) setPrefs { it.copy(toolsAlwaysAllow = it.toolsAlwaysAllow + pending.tool) }
+        set { s -> s.copy(consents = s.consents.filter { it.id != id }) }
+        consentWaiters.remove(id)?.complete(decision)
+    }
+
+    fun resetAlwaysAllow() = setPrefs { it.copy(toolsAlwaysAllow = emptySet()) }
+
+    /** Shows a consent card in the conversation and waits for the user's choice. A cancelled answer takes its card away. */
+    private fun consentBroker(threadId: String) = ConsentBroker { req ->
+        val id = "$threadId:${req.id}:${UUID.randomUUID().toString().take(8)}"
+        val waiter = CompletableDeferred<ConsentDecision>()
+        consentWaiters[id] = waiter
+        set { it.copy(consents = it.consents + PendingConsent(id, threadId, req.tool, req.title, req.shares)) }
+        try {
+            waiter.await()
+        } finally {
+            consentWaiters.remove(id)
+            set { s -> s.copy(consents = s.consents.filter { it.id != id }) }
+        }
+    }
+
+    /** Pending cards of a conversation are declined when its answer ends or the conversation goes away. */
+    private fun dropConsents(threadId: String) {
+        for (c in current.consents.filter { it.threadId == threadId }) answerConsent(c.id, ConsentDecision.DENY)
+    }
+
+    /** Tools for an answer: dates and roles always; free time only with an imported calendar and the flag on. Never offline. */
+    private fun toolSetup(threadId: String, entities: EntityMap): ToolSetup? {
+        if (!services.online()) return null
+        val cal = calendarData
+        val tools = if (cal != null && services.config.calendarToolEnabled) Tools.ALL else listOf(Tools.DateContextTool, Tools.EntityRoleTool)
+        return ToolSetup(
+            tools, ToolContext(System.currentTimeMillis(), java.time.ZoneId.systemDefault().id, entities, cal), EgressGate(services.patterns, current.vault),
+            consentBroker(threadId), services.config.toolMaxRounds, current.prefs.toolsAlwaysAllow,
+        )
     }
 
     // MARK: Seal
@@ -605,13 +698,15 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
                     history = history.takeIf { it.turns.isNotEmpty() },
                     restore = RestoreContext(entities, userFirstName = me?.canonical?.split(" ")?.firstOrNull()),
                     preference = current.prefs.preference, threadId = threadId, sealMs = sealMs, armorExpected = services.config.armorExpected,
+                    tools = toolSetup(threadId, entities),
                 ),
             ).collect { ev ->
                 when (ev) {
                     is AnswerEvent.Partial -> updateLast { it.copy(text = ev.text, segments = ev.segments) }
                     is AnswerEvent.Finished -> updateLast {
-                        it.copy(status = Turn.Status.DONE, outcome = ev.outcome, text = ev.outcome.restored.text, segments = ev.outcome.restored.segments)
+                        it.copy(status = Turn.Status.DONE, outcome = ev.outcome, text = ev.outcome.restored.text, segments = ev.outcome.restored.segments, tools = ev.outcome.tools)
                     }
+                    is AnswerEvent.Tools -> updateLast { it.copy(tools = ev.activity) }
                     is AnswerEvent.Started -> {}
                 }
             }
@@ -620,6 +715,8 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
             throw e
         } catch (e: Exception) {
             updateLast { it.copy(status = Turn.Status.ERROR, error = (e as? EngineError)?.code ?: EngineErrorCode.OTHER) }
+        } finally {
+            dropConsents(threadId)
         }
         set { it.copy(receipts = ledger.receipts) }
     }
@@ -634,7 +731,12 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
                 is Turn.Assistant -> if (turn.status == Turn.Status.STREAMING) null else StoredTurn(
                     kind = "assistant", task = TaskDto.of(turn.task), status = if (turn.status == Turn.Status.DONE) "done" else "error",
                     modelText = turn.outcome?.modelText ?: turn.pasted ?: "", error = turn.error?.wire,
-                    outcome = turn.outcome?.let { o -> StoredOutcome(o.route.wire, o.modelVersion, o.ranOnDevice, o.fellBackToPhone, o.latencyMs, o.receipt?.id, turn.local) },
+                    outcome = turn.outcome?.let { o ->
+                        StoredOutcome(
+                            o.route.wire, o.modelVersion, o.ranOnDevice, o.fellBackToPhone, o.latencyMs, o.receipt?.id, turn.local,
+                            turn.tools.map { t -> StoredTool(t.id, t.tool, t.title, t.status.wire, t.shared) },
+                        )
+                    },
                 )
             }
         }
@@ -684,17 +786,18 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
                     val modelText = st.modelText ?: ""
                     val ctx = RestoreContext(entities, me?.canonical?.split(" ")?.firstOrNull(), task.writesAsUser)
                     val restored = Restorer.restore(modelText, ctx)
+                    val tools = st.outcome?.tools.orEmpty().map { t -> ToolActivity(t.id, t.tool, t.title, ToolStatus.fromWire(t.status) ?: ToolStatus.INVALID, t.shared) }
                     val outcome = st.outcome?.let { o ->
                         AnswerOutcome(
                             modelText, restored, Restorer.fidelityCheck(modelText, ctx), routeOf(o.route), o.modelVersion, o.ranOnDevice, o.fellBackToPhone,
-                            o.latencyMs, ledger.receipts.firstOrNull { it.id == o.receiptId },
+                            o.latencyMs, ledger.receipts.firstOrNull { it.id == o.receiptId }, tools,
                         )
                     }
                     Turn.Assistant(
                         task, if (st.status == "done") Turn.Status.DONE else Turn.Status.ERROR, restored.text, restored.segments, outcome,
                         st.error?.let { w -> EngineErrorCode.entries.firstOrNull { it.wire == w } },
                         // A finished turn with no outcome was pasted in by the user (F-27), not written by a model here.
-                        pasted = if (outcome == null && st.status == "done") modelText else null,
+                        pasted = if (outcome == null && st.status == "done") modelText else null, tools = tools,
                     )
                 }
             }
@@ -704,6 +807,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
 
     /** Deletes a conversation, its entity map and captures. Its receipts stay: the chain must stay verifiable. */
     fun deleteThread(id: String) {
+        dropConsents(id)
         runCatching { services.stores.deleteThread(id) }
         set { s ->
             s.copy(threads = s.threads.filter { it.id != id }, guesses = s.guesses - id).let {
@@ -792,6 +896,8 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
 
     /** Settings → Delete everything: Vault, conversations, entity maps, captures, receipts and the key itself. */
     fun deleteEverything() {
+        for (c in current.consents) answerConsent(c.id, ConsentDecision.DENY)
+        calendarData = null
         services.stores.deleteEverything()
         ledger = newLedger(emptyList())
         runCatching { services.prefs.clear() }
@@ -799,7 +905,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
         set {
             it.copy(
                 vault = emptyList(), threads = emptyList(), currentThreadId = null, review = null, chain = null, receipts = emptyList(), prefs = prefs,
-                screen = Screen.ONBOARDING, draft = "", draftFromShare = false, guesses = emptyMap(), proof = null,
+                screen = Screen.ONBOARDING, draft = "", draftFromShare = false, guesses = emptyMap(), proof = null, calendar = null, consents = emptyList(),
             )
         }
     }
@@ -831,6 +937,7 @@ class AirlockSession(val services: Services, private val scope: CoroutineScope) 
             is TaskKind.Reply -> "Reply to a message"
             TaskKind.Help -> "Help with a message"
             TaskKind.Custom -> "Conversation"
+            TaskKind.Meeting -> "Meeting proposal"
         }
 
         // The TypeScript regexes have no `u` flag: `\b`, `\d` and `/i` are ASCII, `\s` is the JavaScript set. Spelled out here

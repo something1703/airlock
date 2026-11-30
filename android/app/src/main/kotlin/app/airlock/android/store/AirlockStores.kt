@@ -2,6 +2,7 @@ package app.airlock.android.store
 
 import app.airlock.core.Action
 import app.airlock.core.ArmorStatus
+import app.airlock.core.CalendarData
 import app.airlock.core.Confidence
 import app.airlock.core.DetectorId
 import app.airlock.core.Entity
@@ -29,6 +30,7 @@ data class TaskDto(val kind: String, val tone: String? = null) {
         "reply" -> TaskKind.Reply(tone ?: "firm but polite")
         "rewrite" -> TaskKind.Rewrite(tone ?: "clear and polite")
         "custom" -> TaskKind.Custom
+        "meeting" -> TaskKind.Meeting
         else -> TaskKind.Help
     }
 
@@ -54,11 +56,20 @@ data class StoredSealed(
     }
 }
 
+/** A private tool call as shown in the answer's log: `shared` is the gate-checked JSON that went back to Gemini. */
+@Serializable
+data class StoredTool(val id: String, val tool: String, val title: String, val status: String, val shared: String? = null)
+
+/** The imported calendar: busy times only (no titles, places or people), encrypted on this device, never synced. */
+@Serializable
+data class StoredCalendar(val data: CalendarData, val sample: Boolean = false)
+
 @Serializable
 data class StoredOutcome(
     val route: String, val modelVersion: String, val ranOnDevice: Boolean, val fellBackToPhone: Boolean, val latencyMs: Double, val receiptId: String?,
     /** FX-02: written on the device from the raw message; shown as it is, never restored, sent or backed up. */
     val local: Boolean = false,
+    val tools: List<StoredTool> = emptyList(),
 )
 
 @Serializable
@@ -198,6 +209,17 @@ class AirlockStores(val store: EncryptedStore) {
         store.delete("entities-${safe(thread)}")
         for (c in captures()) if (c.threadId == thread) store.delete("capture-${safe(c.id)}")
     }
+
+    // Imported calendar (private tools).
+    fun saveCalendar(c: StoredCalendar) = store.writeText("calendar", json.encodeToString(c))
+
+    fun loadCalendar(): StoredCalendar? = try {
+        json.decodeFromString<StoredCalendar>(store.readText("calendar")).takeIf { it.data.v == 1 }
+    } catch (e: StoreError) {
+        if (e.code == StoreError.Code.NOT_FOUND) null else throw e
+    }
+
+    fun deleteCalendar() = store.delete("calendar")
 
     // Receipts.
     fun saveReceipt(r: Receipt) {

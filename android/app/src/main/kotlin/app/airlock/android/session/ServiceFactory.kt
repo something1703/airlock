@@ -94,11 +94,14 @@ class SharedPrefsStore(ctx: Context, file: String) : PrefsStore {
             dial = DialPreset.entries.firstOrNull { it.wire == sp.getString("dial", null) } ?: DialPreset.BALANCED,
             preference = AnswerPreference.entries.firstOrNull { it.wire == sp.getString("preference", null) } ?: AnswerPreference.AUTO,
             onboarded = sp.getBoolean("onboarded", false),
+            backup = sp.getBoolean("backup", true),
+            toolsAlwaysAllow = sp.getStringSet("toolsAlwaysAllow", emptySet()).orEmpty().mapNotNullTo(LinkedHashSet()) { app.airlock.core.ToolName.fromWire(it) },
         )
     }
 
     override fun save(p: Prefs) {
-        sp.edit().putString("dial", p.dial.wire).putString("preference", p.preference.wire).putBoolean("onboarded", p.onboarded).apply()
+        sp.edit().putString("dial", p.dial.wire).putString("preference", p.preference.wire).putBoolean("onboarded", p.onboarded)
+            .putBoolean("backup", p.backup).putStringSet("toolsAlwaysAllow", p.toolsAlwaysAllow.mapTo(HashSet()) { it.wire }).apply()
     }
 
     override fun clear() {

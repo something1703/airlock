@@ -52,6 +52,11 @@ class AppConfig(remote: Map<String, String> = emptyMap()) {
     /** Proof's search-grounded claim check. */
     val modelCloudProof: String get() = string("model_cloud_proof").ifEmpty { modelCloudDeep }
     val proofEnabled: Boolean get() = bool("feature_proof")
+    /** Rounds of private-tool calls Gemini may make in one answer before it must answer. */
+    val toolMaxRounds: Int get() = int("tool_max_rounds").coerceIn(1, 5)
+    /** The free-time tool (imported calendar). Dates and roles don't depend on it. */
+    val calendarToolEnabled: Boolean get() = bool("feature_tools_calendar")
+    val syncEnabled: Boolean get() = bool("feature_sync")
     val dialDefault: DialPreset get() = DialPreset.entries.firstOrNull { it.wire == string("dial_default") } ?: BALANCED
     /** Gemini Nano on Android has a ~4,000-token window, so chunks are smaller than on iOS or the web. */
     /** `detect.v1` (JSON) or `detect.v2` (short lines, FX-02). Anything else runs v1. */

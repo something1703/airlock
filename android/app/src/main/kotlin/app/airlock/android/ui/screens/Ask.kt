@@ -49,10 +49,11 @@ import app.airlock.android.ui.bottomHairline
 import app.airlock.android.ui.enter
 import app.airlock.core.TaskKind
 
-/** The six task pills, in the web's order. */
+/** The task pills, in the web's order. */
 val TASKS: List<Pair<Int, TaskKind>> = listOf(
     R.string.task_help to TaskKind.Help,
     R.string.task_reply to TaskKind.Reply("firm but polite"),
+    R.string.task_meeting to TaskKind.Meeting,
     R.string.task_explain to TaskKind.Explain,
     R.string.task_summary to TaskKind.Summary,
     R.string.task_questions to TaskKind.Questions,
@@ -91,6 +92,7 @@ fun AskScreen(session: AirlockSession, s: State) {
             Modifier.fillMaxWidth().enter(0), minHeight = 180.dp, singleLine = false,
         )
         TaskPills(TASKS[taskIndex].second) { t -> taskIndex = TASKS.indexOfFirst { it.second == t }.coerceAtLeast(0) }
+        if (TASKS[taskIndex].second == TaskKind.Meeting) MeetingHint(session, s)
         Wrap {
             AirButton(
                 stringResource(if (session.staysOnDevice(TASKS[taskIndex].second, s.draft)) R.string.ask_answer_local else R.string.ask_seal),
