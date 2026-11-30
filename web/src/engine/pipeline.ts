@@ -2,6 +2,7 @@ import type { AppConfig } from "../core/appConfig";
 import type { PhoneAvailability, PhoneOnlyEngine } from "./engines";
 import { firstJsonObject, generalKey, LLMDetector, type LLMDetectionReport } from "./llmDetector";
 import { plausibleGeneral } from "./generaliser";
+import { expandNameMentions } from "./mentions";
 import { merge, type Mention, type MergeResult } from "./merger";
 import { normalise, MAX_INPUT_UTF16, type NormalisedText } from "./normaliser";
 import type { PatternDetector } from "./patterns";
@@ -132,6 +133,7 @@ export class SealPipeline {
     timings.detectCalls = meter.calls("detect");
     timings.repairCalls = meter.calls("detect-repair");
     candidates.push(...report.candidates);
+    candidates.push(...expandNameMentions(text, candidates, existing));
 
     const m = merge(candidates, text, existing, this.vault);
     const policy = new PolicyEngine(this.settings.dial, this.settings.policy);

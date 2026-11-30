@@ -20,17 +20,6 @@ async function expectSealed([, raw, needles, opts]: Case): Promise<void> {
 /** Cases still open. Remove an id here when its fix lands. */
 const OPEN: ReadonlySet<string> = new Set([
   "PR-14 dotless i look-alike",
-  "PR-03 user surname alone (Ms Chen)",
-  "PR-03 Vault surname alone (Ms Sharma)",
-  "PR-03 initials (P. Sharma)",
-  "PR-03 Vault surname with title (Mr. García)",
-  "PR-03 Vault first name without alias (José)",
-  "PR-03 plural possessive (the Sharmas')",
-  "PR-03 detected surname lower-case (kumar)",
-  "PR-03 detected surname upper-case (KUMAR)",
-  "PR-03 detected first name lower-case (rajesh)",
-  "PR-03 name in a filename (rajesh_kumar.pdf)",
-  "PR-03 two-letter surname (Li)",
   "PR-04 Devanagari Vault name",
   "PR-04 Devanagari model name, later parts",
   "PR-05 title in the model's span",
@@ -52,10 +41,6 @@ const OPEN: ReadonlySet<string> = new Set([
   "PR-08 JWT header",
   "PR-09 accented email local part",
   "PR-09 URL userinfo password",
-  "PR-09 Vault name in a URL slug",
-  "PR-10 hyphen written as a space",
-  "PR-10 German umlaut transliterated",
-  "PR-10 hashtag joined name",
 ]);
 
 /** Registers each case as open (`it.fails`) or fixed (`it`). */
@@ -90,7 +75,7 @@ describe("PR-03 a name on its own or in another case", () => {
     ["PR-03 two-letter surname (Li)", "Li Wei called. Then Li left.", [" Li left"], { items: [{ text: "Li Wei", type: "PERSON", confidence: "high" }] }],
   ]);
 
-  it.fails("PR-03 follow-up turn: lower-case first name from the thread", async () => {
+  it("PR-03 follow-up turn: lower-case first name from the thread", async () => {
     const first = await seal("Rajesh Kumar hit me in Jodhpur.", RAJESH);
     const r = await seal("what do i tell rajesh now?", { items: [], existing: first.res.draft.entities as EntityMap });
     expect(leaks(r, ["rajesh"])).toEqual([]);
@@ -198,7 +183,7 @@ describe("PR-13 restore", () => {
 });
 
 describe("PR-14 remaining gate gaps", () => {
-  it.fails("PR-14 a fake placeholder hides a detected name", async () => {
+  it("PR-14 a fake placeholder hides a detected name", async () => {
     const r = await seal("Rajesh Kumar hit me. See [[KUMAR_1]] and [[RAJESH_2]].", RAJESH);
     expect(leaks(r, ["KUMAR_1", "RAJESH_2"])).toEqual([]);
   });

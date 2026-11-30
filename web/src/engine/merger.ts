@@ -219,6 +219,22 @@ function cluster(accepted: Accepted[], vault: readonly VaultEntry[]): Cluster[] 
   return clusters;
 }
 
+/**
+ * A follow-up that mentions only part of a name the thread already knows ("what do i tell rajesh now?") is that
+ * entity — when exactly one known entity of the category carries every word of the mention (FX-03).
+ */
+function partOfExisting(c: Cluster, map: EntityMap): ReturnType<EntityMap["get"]> {
+  if (!NAME_CATEGORIES.has(c.category) && c.category !== "location") return undefined;
+  if (c.vaultEntryId || c.tokens.size === 0) return undefined;
+  const hits = map.sorted().filter((e) => {
+    if (e.category !== c.category) return false;
+    const words = new Set<string>();
+    for (const f of e.surfaceForms) for (const t of tokensOf(key(f, e.category))) words.add(t);
+    return isSubset(c.tokens, words);
+  });
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 function assignIds(clusters: Cluster[], existing: EntityMap, vault: readonly VaultEntry[]): MergeResult {
   const map = existing.clone();
   const mentions: Mention[] = [];
@@ -261,7 +277,7 @@ function assignIds(clusters: Cluster[], existing: EntityMap, vault: readonly Vau
       (e) =>
         e.category === c.category &&
         ((e.vaultEntryId != null && e.vaultEntryId === c.vaultEntryId) || [...e.surfaceForms].some((f) => foldedForms.has(key(f, c.category)))),
-    );
+    ) ?? partOfExisting(c, map);
     let id: PlaceholderId;
     if (reuse) {
       id = reuse.id;

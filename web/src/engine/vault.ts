@@ -1,4 +1,5 @@
 import { ranges } from "./foldedSearch";
+import { nameParts } from "./terms";
 import { type Candidate, type PrivacyCategory, compareSpans, spansOverlap, substringOf } from "./types";
 
 /** One "always protect" entry the user saved. Stored only on device, encrypted (INV-6). */
@@ -30,9 +31,19 @@ export class VaultMatcher {
       .flatMap((entry) => allTerms(entry).map((term) => ({ term, entry })))
       .sort((a, b) => [...b.term].length - [...a.term].length);
     const hits: { span: { start: number; end: number }; entry: VaultEntry }[] = [];
+    const everyday = new Map(this.entries.map((e) => [e.id, new Set(nameParts(allTerms(e), e.category, true).filter((p) => p.caseSensitive).map((p) => p.text))]));
     for (const { term, entry } of terms) {
-      for (const span of ranges(term, text)) {
+      // A one-word alias that is an everyday word ("Will") matches only as written, never the verb.
+      for (const span of ranges(term, text, everyday.get(entry.id)?.has(term) ?? false)) {
         if (!hits.some((h) => spansOverlap(h.span, span))) hits.push({ span, entry });
+      }
+    }
+    // A saved name's words on their own ("Ms Chen", "sharma", "José") are the same person (FX-03).
+    for (const entry of this.entries) {
+      for (const part of nameParts(allTerms(entry), entry.category, true)) {
+        for (const span of ranges(part.text, text, part.caseSensitive)) {
+          if (!hits.some((h) => spansOverlap(h.span, span))) hits.push({ span, entry });
+        }
       }
     }
     hits.sort((a, b) => compareSpans(a.span, b.span));

@@ -6,7 +6,7 @@ import { PlaceholderParser } from "./restore";
 import type { Replacement, SealDraft } from "./sealer";
 import { __createSealedText } from "./sealedInternal";
 import { sha256Hex } from "./sha256";
-import { entityTerms, type Term } from "./terms";
+import { entityTerms, nameParts, type Term } from "./terms";
 import { type Candidate, type EntityMap, type GateCheckId, type LegendLine, type PrivacyCategory, type SealedText, type TextSpan, ALL_GATE_CHECKS, mustNotEgress, renderLegendLine } from "./types";
 import { ADDRESS_SUBTYPES } from "./policy";
 import { allTerms, type VaultEntry } from "./vault";
@@ -143,7 +143,10 @@ export class EgressGate {
     const terms: Term[] = [];
     for (const entry of this.vault) {
       if (revealed.has(entry.id)) continue;
-      for (const t of allTerms(entry)) if (t.length >= 2) terms.push({ text: t, check: "G1", category: entry.category, caseSensitive: false });
+      const parts = nameParts(allTerms(entry), entry.category, true);
+      const sensitive = new Set(parts.filter((p) => p.caseSensitive).map((p) => p.text));
+      for (const t of allTerms(entry)) if (t.length >= 2) terms.push({ text: t, check: "G1", category: entry.category, caseSensitive: sensitive.has(t) });
+      for (const part of parts) terms.push({ text: part.text, check: "G1", category: entry.category, caseSensitive: part.caseSensitive });
     }
     for (const e of entities.sorted()) {
       if (!mustNotEgress(e.action)) continue;
