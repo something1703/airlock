@@ -50,6 +50,8 @@ function summary(r: ProofResult, online: boolean): string {
     case "allKept": return `${flags} The claims still looked private after sealing, so they stayed here.`;
     case "cloudFailed": return `${flags} ${online ? checkErrorMessage(r.cloudError) : "Connect to check against the web."}`;
     case "noCloud": return `${flags} Checking against the web needs Gemini, which isn't set up here.`;
+    case "awaitingConfirm": return `${flags} Nothing has left this device. You can also check what the message claims against the web.`;
+    case "keptOnDevice": return `${flags} You kept this on your device, so nothing was sent.`;
   }
 }
 
@@ -159,7 +161,9 @@ function ProofDone({ proof }: { proof: ProofState }) {
           {r.flags.length ? <ul className="flag-list">{r.flags.map((f, i) => <FlagRow key={`${f.tactic}-${i}`} flag={f} index={i} />)}</ul> : <p className="small">No red flags found on your device.</p>}
         </div>
 
-        {webClaims.length > 0 && (
+        {r.mode === "awaitingConfirm" && <ConfirmWebCheck result={r} />}
+
+        {r.mode !== "awaitingConfirm" && webClaims.length > 0 && (
           <div className="proof-section">
             <h3 className="section-label cloud"><IconCloud size={15} /> What the web says · Gemini with Google Search</h3>
             <div className="stack" style={{ gap: 12 }}>
@@ -174,6 +178,34 @@ function ProofDone({ proof }: { proof: ProofState }) {
         </div>
         {sharing && share && <ShareSheet text={share} onClose={() => setSharing(false)} />}
       </section>
+    </div>
+  );
+}
+
+/** FX-06: the sealed claims, exactly as they would leave. Nothing is sent until the user chooses. */
+function ConfirmWebCheck({ result }: { result: ProofResult }) {
+  const s = useSession();
+  const claims = result.pending?.claims ?? [];
+  const sendable = claims.filter((c) => c.sealed);
+  const [keep, setKeep] = useState<Set<string>>(() => new Set(sendable.map((c) => c.claim)));
+  const toggle = (claim: string): void => setKeep((k) => { const n = new Set(k); if (n.has(claim)) n.delete(claim); else n.add(claim); return n; });
+  return (
+    <div className="proof-section confirm-web">
+      <h3 className="section-label cloud"><IconCloud size={15} /> Check on the web? · nothing sent yet</h3>
+      <p className="small" style={{ margin: "0 0 10px" }}>This is exactly what Gemini and Google Search would see. Untick anything you'd rather keep here.</p>
+      <ul className="confirm-claims">
+        {claims.map((c, i) => (
+          <li key={i} className={c.sealed ? "" : "kept"}>
+            {c.sealed
+              ? <label><input type="checkbox" checked={keep.has(c.claim)} onChange={() => toggle(c.claim)} /> <span className="mono-claim"><SealedText text={c.sealed.value} entities={result.entities} /></span></label>
+              : <span className="small"><IconDevice size={13} /> One claim still looked private after sealing, so it stays on this device.</span>}
+          </li>
+        ))}
+      </ul>
+      <div className="row" style={{ gap: 10 }}>
+        <button className="btn btn-primary" disabled={keep.size === 0} onClick={() => void s.confirmProof(true, keep)}><span className="row" style={{ gap: 8 }}><IconSearch size={16} /> Check on the web</span></button>
+        <button className="btn" onClick={() => void s.confirmProof(false)}>Keep it on this device</button>
+      </div>
     </div>
   );
 }

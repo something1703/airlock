@@ -65,7 +65,7 @@ function cloudFor(f: Pick<Fixture, "cloud">): MockClaimCheckEngine {
 }
 
 function deps(f: Fixture, over: Partial<ProofDeps> = {}): ProofDeps & { phone: MockPhoneEngine; claimCheck: MockClaimCheckEngine } {
-  return { phone: phoneFor(f), claimCheck: cloudFor(f), patterns, vault: VAULT, prompts, config, online: true, ...over } as ProofDeps & { phone: MockPhoneEngine; claimCheck: MockClaimCheckEngine };
+  return { phone: phoneFor(f), claimCheck: cloudFor(f), patterns, vault: VAULT, prompts, config, online: true, autoConfirm: true, ...over } as ProofDeps & { phone: MockPhoneEngine; claimCheck: MockClaimCheckEngine };
 }
 
 /** Everything that reached the cloud engine, as it would be sent (the rendered claimcheck.v1 prompts). */

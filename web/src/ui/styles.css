@@ -311,6 +311,13 @@ input.field, select.field { border: 1px solid var(--stroke); border-radius: 12px
 .ev-screen.is-mock .ev-num { color: var(--text-2); }
 .ev-screen.is-mock .ev-tile { border-style: dashed; }
 
+.confirm-web { border-top: 1px dashed var(--stroke); padding-top: 14px; }
+.confirm-claims { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 8px; }
+.confirm-claims li { padding: 10px 12px; border: 1px solid var(--stroke); border-radius: 12px; background: var(--raised); }
+.confirm-claims label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.confirm-claims input { margin-top: 5px; accent-color: var(--seal); }
+.confirm-claims li.kept { border-style: dashed; }
+
 /* ---------- Ledger ---------- */
 .chain-row { transition: background-color 400ms; }
 .chain-row.lit { animation: lit 900ms var(--ease-out) both; animation-delay: calc(var(--i, 0) * 120ms); }

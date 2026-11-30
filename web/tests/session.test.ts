@@ -14,8 +14,12 @@ describe("Proof mode (demo engines, end to end)", () => {
     expect(s.getState().screen).toBe("proof");
     await new Promise((r) => setTimeout(r, 0));
     while (s.getState().proof?.stage !== "done") await new Promise((r) => setTimeout(r, 50));
+    // FX-06: sealed claims are shown first; nothing has been sent and no receipt exists yet.
+    expect(s.getState().proof!.result!.mode).toBe("awaitingConfirm");
+    expect(s.ledger.receipts).toHaveLength(0);
+    await s.confirmProof(true);
     unsub();
-    expect(stages).toEqual(["scanning", "sealing", "checking", "done"]);
+    expect(stages).toEqual(["scanning", "sealing", "done", "checking", "done"]);
     const r = s.getState().proof!.result!;
     expect(r.mode).toBe("checked");
     expect(r.verdict).toBe("likelyScam");
@@ -35,6 +39,7 @@ describe("Proof mode (demo engines, end to end)", () => {
   it("legitimate sample → 'Looks legitimate' and no share warning", async () => {
     const s = await demoSession();
     await s.startProof(PROOF_SAMPLES[2]!.message);
+    await s.confirmProof(true);
     expect(s.getState().proof!.result!.verdict).toBe("looksLegit");
     expect(s.proofShareText()).toBeNull();
   });

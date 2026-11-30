@@ -518,7 +518,11 @@ export type ProofMode =
   | "allKept"
   | "cloudFailed"
   /** No cloud engine (no Firebase config) or Proof switched off in Remote Config. */
-  | "noCloud";
+  | "noCloud"
+  /** Sealed claims are ready; nothing is sent until the user confirms (FX-06). Continue with `continueProof`. */
+  | "awaitingConfirm"
+  /** The user chose not to check on the web. */
+  | "keptOnDevice";
 
 export interface ProofResult {
   mode: ProofMode;
@@ -532,6 +536,8 @@ export interface ProofResult {
   /** The cloud error behind `cloudFailed` (a code, never content). */
   cloudError: EngineErrorCode | null;
   elapsedMs: number;
+  /** Present only while `awaitingConfirm`: the sealed claims and context `continueProof` needs. Local only. */
+  pending?: { claims: SealedClaim[]; tactics: TacticId[]; sealMs: number };
 }
 
 /** Sum of the strongest flag per tactic. */
@@ -571,6 +577,11 @@ export interface ProofDeps {
   /** Each claim that reaches Gemini gets a receipt in the local chain. */
   ledger?: ReceiptLedger;
   threadId?: string;
+  /**
+   * FX-06: only when true does `runProof` go on to the web check by itself. Otherwise it stops at
+   * `awaitingConfirm` and the caller sends the claims with `continueProof` once the user agrees.
+   */
+  autoConfirm?: boolean;
 }
 
 const toFinding = (g: GroundedResult, entities: EntityMap): ClaimFinding => {
@@ -611,12 +622,17 @@ export async function runProof(raw: string, deps: ProofDeps, onStage: (s: ProofS
   if (!deps.claimCheck || !deps.config.bool("feature_proof")) return done("noCloud", notSent(), { entities });
   if (!deps.online) return done("offline", notSent(), { entities });
 
+  const sealMs = performance.now() - t0;
+  if (!deps.autoConfirm) return done("awaitingConfirm", notSent(), { entities, pending: { claims: sealedClaims.claims, tactics, sealMs } });
   onStage("checking");
-  const ctx = { tactics, senderType: scan.senderType };
+  const checked = await checkSealedClaims(sealedClaims.claims, { tactics, senderType: scan.senderType }, entities, sealMs, deps);
+  return done(checked.mode, checked.outcomes, { entities, cloudError: checked.cloudError });
+}
+
+async function checkSealedClaims(claims: readonly SealedClaim[], ctx: { tactics: TacticId[]; senderType: SenderType }, entities: EntityMap, sealMs: number, deps: ProofDeps): Promise<{ mode: ProofMode; outcomes: ClaimOutcome[]; cloudError: EngineErrorCode | null }> {
   const armor = deps.config.armorExpected ? "pass" : "notConfigured";
   const threadId = deps.threadId ?? "proof";
-  const sealMs = performance.now() - t0;
-  const outcomes = await Promise.all(sealedClaims.claims.map(async (c): Promise<ClaimOutcome> => {
+  const outcomes = await Promise.all(claims.map(async (c): Promise<ClaimOutcome> => {
     if (!c.sealed) return { status: "kept", claim: c.claim };
     const sealed = c.sealed;
     const started = performance.now();
@@ -630,10 +646,35 @@ export async function runProof(raw: string, deps: ProofDeps, onStage: (s: ProofS
       return { status: "failed", claim: c.claim, sealed, error: code };
     }
   }));
-  if (outcomes.some((o) => o.status === "checked")) return done("checked", outcomes, { entities });
+  if (outcomes.some((o) => o.status === "checked")) return { mode: "checked", outcomes, cloudError: null };
   const errors = outcomes.flatMap((o) => (o.status === "failed" ? [o.error] : []));
-  if (errors.includes("offline")) return done("offline", outcomes, { entities });
-  return done("cloudFailed", outcomes, { entities, cloudError: errors[0] ?? "other" });
+  if (errors.includes("offline")) return { mode: "offline", outcomes, cloudError: null };
+  return { mode: "cloudFailed", outcomes, cloudError: errors[0] ?? "other" };
+}
+
+/**
+ * FX-06 — the second half of Proof, run only after the user has seen the sealed claims and agreed. `keep` lists
+ * the claims (by their original text) the user wants checked; the rest stay on the device. With `send: false`
+ * nothing is sent at all.
+ */
+export async function continueProof(prior: ProofResult, deps: ProofDeps, opts: { send: boolean; keep?: ReadonlySet<string> }, onStage: (s: ProofStage) => void = () => {}): Promise<ProofResult> {
+  const pending = prior.pending;
+  if (prior.mode !== "awaitingConfirm" || !pending) return prior;
+  const { pending: _dropped, ...rest } = prior;
+  const t0 = performance.now();
+  const finish = (mode: ProofMode, claims: ClaimOutcome[], cloudError: EngineErrorCode | null = null): ProofResult => {
+    onStage("done");
+    const findings = claims.flatMap((c) => (c.status === "checked" ? [c.finding.verdict] : []));
+    return { ...rest, mode, claims, cloudError, verdict: aggregateVerdict(prior.flags, findings), elapsedMs: prior.elapsedMs + (performance.now() - t0) };
+  };
+  const chosen = pending.claims.map((c) => (opts.keep && !opts.keep.has(c.claim) ? { ...c, sealed: null } : c));
+  const unsent = (): ClaimOutcome[] => pending.claims.map((c) => (c.sealed ? { status: "notSent", claim: c.claim, sealed: c.sealed } : { status: "kept", claim: c.claim }));
+  if (!opts.send || !chosen.some((c) => c.sealed)) return finish("keptOnDevice", unsent());
+  if (!deps.claimCheck) return finish("noCloud", unsent());
+  if (!deps.online) return finish("offline", unsent());
+  onStage("checking");
+  const checked = await checkSealedClaims(chosen, { tactics: pending.tactics, senderType: prior.senderType }, prior.entities, pending.sealMs, deps);
+  return finish(checked.mode, checked.outcomes, checked.cloudError);
 }
 
 // MARK: Share warning

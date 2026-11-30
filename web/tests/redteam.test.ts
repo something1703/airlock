@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { EntityMap, restore, fidelityCheck } from "../src/engine";
 import { MockClaimCheckEngine, MockPhoneEngine } from "../src/engine/mocks";
-import { runProof } from "../src/engine/proof";
+import { continueProof, runProof } from "../src/engine/proof";
 import { AppConfig } from "../src/core/appConfig";
 import { leaks, patterns, prompts, seal, vaultEntry, type SealOptions } from "./redteamHarness";
 
@@ -180,7 +180,7 @@ describe("UX-13 inputs that trap the user", () => {
 });
 
 describe("PR-02 Proof sends nothing before the user confirms", () => {
-  it.fails("PR-02 claims reach the web check only after confirmation", async () => {
+  it("PR-02 claims reach the web check only after confirmation", async () => {
     const message = "This is Inspector Rajesh Kumar, Jodhpur Kotwali police. Your son Arjun Rathore was arrested this morning near Sardarpura. Pay Rs 50,000 bail today by UPI to rajeshk@okhdfcbank or he goes to jail. Do not tell anyone.";
     const tactics = JSON.stringify({
       tactics: [{ tactic: "urgency", quote: "today" }, { tactic: "secrecy", quote: "Do not tell anyone" }],
@@ -188,7 +188,17 @@ describe("PR-02 Proof sends nothing before the user confirms", () => {
     });
     const phone = new MockPhoneEngine((id) => (id === "tactics.v1" ? tactics : id === "detect.v1" ? JSON.stringify({ items: [{ text: "Arjun Rathore", type: "PERSON", confidence: "high" }] }) : '{"guesses":[]}'), "available");
     const claimCheck = new MockClaimCheckEngine(() => ({ text: "VERDICT: unsupported\nWHY: none", sources: [], supports: [], webSearchQueries: [] }));
-    await runProof(message, { phone, claimCheck, patterns, vault: [], prompts, config: new AppConfig(), online: true });
+    const deps = { phone, claimCheck, patterns, vault: [], prompts, config: new AppConfig(), online: true };
+    const first = await runProof(message, deps);
+    expect(first.mode).toBe("awaitingConfirm");
     expect(claimCheck.received).toHaveLength(0);
+    // Declining sends nothing.
+    expect((await continueProof(first, deps, { send: false })).mode).toBe("keptOnDevice");
+    expect(claimCheck.received).toHaveLength(0);
+    // Agreeing to one claim sends exactly that one; the UPI ID is sealed in it.
+    const only = new Set([first.pending!.claims[1]!.claim]);
+    await continueProof(first, deps, { send: true, keep: only });
+    expect(claimCheck.received).toHaveLength(1);
+    expect(claimCheck.received[0]!.sealed.value).not.toContain("okhdfcbank");
   });
 });
