@@ -50,6 +50,8 @@ export type ReviewReason =
 
 export type SealProgress =
   | { kind: "rulesReady"; preview: RulesPreview }
+  /** Staged mode only: a full draft from the Vault and rules alone, so Review can open while the model reads. Not sendable. */
+  | { kind: "rulesDraft"; result: SealResult }
   | { kind: "detecting"; section: number; of: number } | { kind: "generalising" } | { kind: "checkingRisks" } | { kind: "done" };
 
 /** FX-02: what the Vault and the rules found, before any model call — shown at once on the sealing screen (local only). */
@@ -93,6 +95,8 @@ export interface SealResult {
   redTeamUnavailable: boolean;
   /** Web staged mode: the red-team check is still running; sending must wait. */
   redTeamPending?: boolean;
+  /** A draft from rules only, shown while the on-device model is still reading. Never sendable; replaced by the full result. */
+  modelPending?: boolean;
   /** Every detection before merging (kept so the user can add their own and re-merge). */
   candidates: Candidate[];
 }
@@ -128,6 +132,23 @@ export class SealPipeline {
     const tRules = performance.now();
     timings.rulesMs = tRules - t0;
     progress({ kind: "rulesReady", preview: rulesPreview(text, candidates) });
+    if (staged) {
+      // Open Review now with what the rules found. The person can read it while the model works; nothing can be sent
+      // or edited until the full result replaces it (`modelPending`).
+      const ruleCandidates = [...candidates, ...expandNameMentions(text, candidates, existing)];
+      const rm = merge(ruleCandidates, text, existing, this.vault);
+      const rpolicy = new PolicyEngine(this.settings.dial, this.settings.policy);
+      const rdraft = new Sealer(rpolicy, this.patterns, this.settings.today).draft(normalised, rm, overrides, new Map());
+      const empty: LLMDetectionReport = { candidates: [], failedChunks: [], refusedChunks: [], hallucinatedDropped: 0, unclear: 0, repairsUsed: 0, unavailable: null, chunkCount: 0, generals: new Map() };
+      const ms = performance.now() - t0;
+      progress({
+        kind: "rulesDraft",
+        result: {
+          normalised, merge: rm, draft: rdraft, reasons: [], requiresReview: true, detection: empty, rewrites: new Map(), sealMs: ms,
+          timings: { ...timings, totalMs: ms }, risks: [], acceptedRisks: [], redTeamUnavailable: false, candidates: ruleCandidates, modelPending: true,
+        },
+      });
+    }
     const detector = new LLMDetector(meter, this.prompts, this.settings.chunkTokens, { promptId: this.settings.detectPromptId, masks: candidates });
     const report = await detector.detect(text, (section, of) => progress({ kind: "detecting", section, of }));
     timings.detectMs = performance.now() - tRules;

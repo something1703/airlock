@@ -269,6 +269,32 @@ describe("AirlockSession (demo engines, end to end)", () => {
     expect(s.ledger.receipts).toHaveLength(0);
   });
 
+  it("Review opens with a rules-only draft while the model reads; it can't be sent, edited or copied, and the full result replaces it (FX-02)", async () => {
+    const s = await demoSession();
+    const seen: { modelPending?: boolean; text: string }[] = [];
+    const unsub = s.subscribe(() => {
+      const r = s.getState().review?.result;
+      if (r && seen.at(-1)?.text !== r.draft.text + String(r.modelPending)) seen.push({ modelPending: r.modelPending, text: r.draft.text + String(r.modelPending) });
+    });
+    await s.startReview(SAMPLE, { kind: "help" });
+    unsub();
+    expect(seen[0]?.modelPending).toBe(true);
+    // The rules-only draft already hides the Vault names and the phone number.
+    for (const raw of ["Raj", "Maya", "312-555"]) expect(seen[0]!.text).not.toContain(raw);
+    expect(s.getState().review!.result!.modelPending).toBeFalsy();
+    // While pending, nothing can be sent, copied, toggled or protected.
+    const r = s.getState().review!;
+    (s as unknown as { state: { review: typeof r } }).state.review = { ...r, result: { ...r.result!, modelPending: true } };
+    const before = s.getState().review!.result!.draft.text;
+    s.toggleEntity(r.result!.draft.entities.sorted()[0]!.id);
+    expect(s.protect("heater", "location")).toBe(false);
+    expect(await s.scrubAndCopy()).toBeNull();
+    await s.send();
+    expect(s.getState().review!.result!.draft.text).toBe(before);
+    expect(s.getState().screen).toBe("review");
+    expect(s.ledger.receipts).toHaveLength(0);
+  });
+
   it("model titles are accepted only when short, plain and placeholder-free", () => {
     expect(cleanTitle('"Broken heater, landlord unresponsive."\n')).toBe("Broken heater, landlord unresponsive");
     expect(cleanTitle("Title: rent increase question")).toBe("Rent increase question");
@@ -301,7 +327,7 @@ describe("AirlockSession (demo engines, end to end)", () => {
     await s.deleteEverything();
     s.setPrefs({ onboarded: true, dial: "balanced", backup: false });
     const started = s.startReview("The leak at Willowbrook Court got worse, Raj.", { kind: "help" });
-    while (!s.getState().review?.result) await new Promise((r) => setTimeout(r, 1));
+    while (!s.getState().review?.result || s.getState().review!.result!.modelPending) await new Promise((r) => setTimeout(r, 1));
     expect(s.getState().review!.result!.redTeamPending).toBe(true);
     expect(s.protect("Willowbrook Court", "location")).toBe(true);
     release();
@@ -326,7 +352,7 @@ describe("AirlockSession (demo engines, end to end)", () => {
     await s.deleteEverything();
     s.setPrefs({ onboarded: true, dial: "strict", backup: false });
     const started = s.startReview("I live near the old mill and the leak at Willowbrook Court got worse.", { kind: "help" });
-    while (!s.getState().review?.result) await new Promise((r) => setTimeout(r, 1));
+    while (!s.getState().review?.result || s.getState().review!.result!.modelPending) await new Promise((r) => setTimeout(r, 1));
     const early = s.getState().review!.result!;
     expect(early.redTeamPending).toBe(true);
     expect(early.draft.text).toContain("near the old mill");

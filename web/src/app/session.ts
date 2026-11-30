@@ -429,7 +429,11 @@ export class AirlockSession {
     const existing = threadId ? this.state.threads.find((t) => t.id === threadId)?.entities : undefined;
     let staged: Awaited<ReturnType<SealPipeline["runStaged"]>>;
     try {
-      staged = await this.pipeline().runStaged(text, existing ?? new EntityMapClass(), new Map(), (p) => this.setReview(p.kind === "rulesReady" ? { found: p.preview } : { progress: p }));
+      staged = await this.pipeline().runStaged(text, existing ?? new EntityMapClass(), new Map(), (p) => {
+        if (p.kind === "rulesReady") this.setReview({ found: p.preview });
+        else if (p.kind === "rulesDraft") this.setReview({ result: p.result });
+        else this.setReview({ progress: p });
+      });
     } catch {
       this.setReview({ error: "Airlock couldn't read this on your device. Nothing was sent." });
       return;
@@ -472,7 +476,7 @@ export class AirlockSession {
   toggleEntity(id: PlaceholderId): void {
     const r = this.state.review;
     const e = r?.result?.draft.entities.get(id);
-    if (!r || !e) return;
+    if (!r || !e || r.result?.modelPending) return;
     const overrides = new Map(r.overrides);
     const isKept = e.action.kind === "keep";
     overrides.set(id, isKept ? { action: PLACEHOLDER, revealThisTime: false } : { action: KEEP, revealThisTime: e.vaultEntryId != null });
@@ -482,7 +486,7 @@ export class AirlockSession {
   /** "Protect this": mark a phrase the detectors missed; every occurrence becomes a placeholder. No model call. */
   protect(phrase: string, category: Exclude<PrivacyCategory, "quasi">): boolean {
     const r = this.state.review;
-    if (!r?.result) return false;
+    if (!r?.result || r.result.modelPending) return false;
     const before = r.result;
     const { result, overrides } = this.pipeline().protect(r.result, phrase, category, r.overrides, r.accepted);
     if (result === before) return false;
@@ -517,7 +521,7 @@ export class AirlockSession {
   /** Seal & send: the egress gate is the only way out. */
   async send(): Promise<void> {
     const r = this.state.review;
-    if (!r?.result || r.result.redTeamPending) return;
+    if (!r?.result || r.result.redTeamPending || r.result.modelPending) return;
     const gate = new EgressGate(this.services.patterns, this.state.vault);
     const draft = applyRisks(r.accepted, r.result.draft);
     let sealed: SealedText;
@@ -628,7 +632,7 @@ export class AirlockSession {
    */
   async scrubAndCopy(): Promise<string | null> {
     const r = this.state.review;
-    if (!r?.result || r.result.redTeamPending) return null;
+    if (!r?.result || r.result.redTeamPending || r.result.modelPending) return null;
     const draft = applyRisks(r.accepted, r.result.draft);
     let sealed: SealedText;
     try {
