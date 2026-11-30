@@ -217,6 +217,7 @@ struct ReviewView: View {
         case .phoneUnavailable: String(localized: "Apple's on-device model isn't available, so Airlock used strict rules. Please check everything.")
         case .llmFailed: String(localized: "The on-device model couldn't read part of this. Rules were used there. Please check it.")
         case .refused: String(localized: "The on-device model declined to read part of this. Rules were used there. Please check it.")
+        case .modelUnclear: String(localized: "The on-device model mentioned something we couldn't find in your text. Please read it through.")
         case .lowConfidence: String(localized: "Some details might be private (amber dot). Decide whether to protect them.")
         case .ambiguous: String(localized: "Some words could be a name or an ordinary word. Please check.")
         case .secretsFound: String(localized: "This contains a code or password. It has been removed. Never share these.")

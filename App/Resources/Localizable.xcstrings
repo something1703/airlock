@@ -390,6 +390,7 @@
     "The model declined to answer this request.": {},
     "The on-device model couldn't read part of this. Rules were used there. Please check it.": {},
     "The on-device model declined to read part of this. Rules were used there. Please check it.": {},
+    "The on-device model mentioned something we couldn't find in your text. Please read it through.": {},
     "The real names come back on your device.": {},
     "Their role to you": {},
     "These numbers come from scripted stand-in models, to show what the report looks like. Real results are published here after the final evaluation run.": {},

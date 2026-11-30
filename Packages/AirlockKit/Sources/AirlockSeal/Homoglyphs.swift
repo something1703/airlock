@@ -1,11 +1,11 @@
 /// Look-alike characters used to dodge filters ("Rаj" with a Cyrillic "а").
 ///
-/// Guarantees: `skeleton` maps each listed Cyrillic/Greek confusable to the
+/// Guarantees: `skeleton` maps each listed Cyrillic/Greek/Latin-extended/Cherokee confusable to the
 /// Latin letter it imitates and leaves every other character alone; every
 /// mapping is one UTF-16 unit to one unit, so spans in the skeleton equal spans
 /// in the original.
 enum Homoglyphs {
-    static let map: [Character: Character] = [
+    static let map: [Unicode.Scalar: Unicode.Scalar] = [
         // Cyrillic lowercase
         "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x", "і": "i", "ј": "j", "ѕ": "s",
         "ԁ": "d", "һ": "h", "ԛ": "q", "ԝ": "w", "ӏ": "l", "ѵ": "v",
@@ -16,10 +16,17 @@ enum Homoglyphs {
         "α": "a", "ο": "o", "ρ": "p", "ν": "v", "ι": "i", "κ": "k", "υ": "u", "ε": "e",
         "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O",
         "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
+        // Latin-extended and Cherokee look-alikes.
+        "ı": "i", "ɑ": "a", "ɡ": "g", "ɩ": "i", "ǀ": "l",
+        "Ꭺ": "A", "Ᏼ": "B", "Ꮯ": "C", "Ꭰ": "D", "Ꭼ": "E", "Ꮐ": "G", "Ꮋ": "H", "Ꭻ": "J", "Ꮶ": "K", "Ꮮ": "L", "Ꮇ": "M",
+        "Ꮲ": "P", "Ꭱ": "R", "Ꮪ": "S", "Ꭲ": "T", "Ꮩ": "V", "Ꮃ": "W", "Ꮓ": "Z",
     ]
 
     static func skeleton(_ s: String) -> String {
-        String(s.map { map[$0] ?? $0 })
+        // Per code point (not per grapheme), so a look-alike carrying a combining mark is still mapped.
+        var out = String.UnicodeScalarView()
+        for scalar in s.unicodeScalars { out.append(map[scalar] ?? scalar) }
+        return String(out)
     }
 
     enum Script { case latin, cyrillic, greek, other }

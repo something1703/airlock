@@ -58,6 +58,9 @@ public enum ReviewReason: Sendable, Hashable {
     case llmFailed(chunks: [Int])
     /// Sections Apple's guardrails declined (UI: "please review that section yourself").
     case refused(chunks: [Int])
+    /// The model named a person, organisation or place that isn't in the text, or gave a name an unusable
+    /// label (FX-05). Always forces review: something it noticed may not be protected.
+    case modelUnclear(count: Int)
     case lowConfidence
     case ambiguous
     case secretsFound
@@ -159,6 +162,8 @@ public actor SealPipeline {
 
         // D1–D3 (deterministic), then D4 on device.
         var candidates = VaultMatcher(entries: vault).detect(in: text) + patterns.detect(in: text)
+        // A contact, ID or secret the rules found, written again in another spelling, is the same detail (FX-09).
+        candidates += Mentions.expandValues(in: text, candidates: candidates)
         if settings.nlTaggerEnabled { candidates += NLDetector.detect(in: text) }
         let rulesDone = clock.now
         timings.rules = rulesDone - start
@@ -170,6 +175,8 @@ public actor SealPipeline {
         timings.detectCalls = await meter.calls("detect")
         timings.repairCalls = await meter.calls("detect-repair")
         candidates += report.candidates
+        // A detected name's words on their own, in any letter case, are the same entity (FX-03).
+        candidates += Mentions.expandNames(in: text, candidates: candidates, existing: existing)
 
         let merge = Merger.merge(candidates, in: text, existing: existing, vault: vault)
         let policy = PolicyEngine(dial: settings.dial, settings: settings.policy)
@@ -351,6 +358,7 @@ public actor SealPipeline {
         if let a = report.unavailable { reasons.append(.phoneUnavailable(a)) }
         if !report.failedChunks.isEmpty { reasons.append(.llmFailed(chunks: report.failedChunks)) }
         if !report.refusedChunks.isEmpty { reasons.append(.refused(chunks: report.refusedChunks)) }
+        if report.unclear > 0 { reasons.append(.modelUnclear(count: report.unclear)) }
         let present = Set(merge.mentions.map(\.entityID))
         let lowConfidenceSealed = present.contains { id in
             guard let e = draft.entities[id] else { return false }
@@ -365,7 +373,7 @@ public actor SealPipeline {
     static func requiresReview(_ reasons: [ReviewReason], mode: ReviewMode) -> Bool {
         let forced = reasons.contains {
             switch $0 {
-            case .phoneUnavailable, .llmFailed, .refused, .secretsFound, .ambiguous, .risks, .redTeamUnavailable: true
+            case .phoneUnavailable, .llmFailed, .refused, .modelUnclear, .secretsFound, .ambiguous, .risks, .redTeamUnavailable: true
             case .lowConfidence: false
             }
         }

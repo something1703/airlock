@@ -134,7 +134,9 @@ extension RestoreFixture.FEntity {
     @Test func secretNeverRestored() {
         let g = fx.groups[0]
         let ctx = RestoreContext(entities: EntityMap(g.entities.map(\.entity)))
-        for variant in ["[[SECRET_1]]", "[SECRET_1]", "SECRET_1", "[[ SECRET_1 ]]", "【SECRET_1】", "[[Secret_1]]"] {
+        // A bare `SECRET_1` is no longer a token for restore (FX-07): it is left as written.
+        #expect(Restorer.restore("code: SECRET_1", context: ctx).text == "code: SECRET_1")
+        for variant in ["[[SECRET_1]]", "[SECRET_1]", "[[ SECRET_1 ]]", "【SECRET_1】", "[[Secret_1]]"] {
             let r = Restorer.restore("code: \(variant)", context: ctx)
             #expect(!r.text.contains("482913"), "\(variant)")
             #expect(r.secretsHidden == 1)

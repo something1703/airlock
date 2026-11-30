@@ -272,7 +272,7 @@ struct GateFixture: Decodable {
             } else {
                 let draft = SealDraft(
                     text: c.text, legend: legend, replacements: [], entities: map, secretWarnings: [], revealedVaultIDs: Set(c.revealed),
-                    keptValues: Set(c.kept.map(FoldedSearch.fold)))
+                    keptValues: Set(c.kept.map { FoldedSearch.fold($0) }))
                 result = Result { () throws(GateBlocked) in try gate.seal(draft) }
             }
             switch result {

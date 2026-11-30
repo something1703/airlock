@@ -19,6 +19,8 @@ public struct PlaceholderToken: Sendable, Hashable {
 /// - Tolerated variants — `[PERSON_1]`, bare `PERSON_1`, `[[ PERSON_1 ]]`,
 ///   `[[Person_1]]`, `[[PERSON 1]]`, `【PERSON_1】` — are returned **only** when
 ///   the id is in `knownIDs`; otherwise the text is left alone.
+/// - With `bare: false` an unbracketed `PERSON_1` is never returned: restore does not expand
+///   those (FX-07). The egress gate keeps the default and still flags them.
 /// - No token is longer than `maxTokenLength` UTF-16 units, which the streaming
 ///   restorer relies on for its hold-back window.
 public struct PlaceholderParser: Sendable {
@@ -41,9 +43,12 @@ public struct PlaceholderParser: Sendable {
     /// Constant patterns; `PlaceholderParserTests.regexesCompile` asserts this is non-nil.
     static let regexes: Regexes? = try? Regexes()
     public let knownIDs: Set<PlaceholderID>
+    /// Whether unbracketed `PERSON_1` counts as a token.
+    public let bare: Bool
 
-    public init(knownIDs: Set<PlaceholderID>) {
+    public init(knownIDs: Set<PlaceholderID>, bare: Bool = true) {
         self.knownIDs = knownIDs
+        self.bare = bare
     }
 
     public func tokens(in text: String) -> [PlaceholderToken] {
@@ -64,7 +69,7 @@ public struct PlaceholderParser: Sendable {
             guard canonical || knownIDs.contains(id) else { continue }
             found.append(PlaceholderToken(span: TextSpan(m.range), original: original, id: id, isCanonical: canonical))
         }
-        for m in regexes.bare.matches(in: text, range: full) {
+        for m in bare ? regexes.bare.matches(in: text, range: full) : [] {
             let span = TextSpan(m.range)
             guard !found.contains(where: { $0.span.overlaps(span) }) else { continue }
             let original = ns.substring(with: m.range)
