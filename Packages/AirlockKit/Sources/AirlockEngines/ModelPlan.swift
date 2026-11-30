@@ -44,13 +44,13 @@ public struct ModelPlan: Sendable, Hashable {
                 manualOfflineFallback: false, instructionsID: "phone-system.v1")
         case .cloudFirst:
             if config.bool("armor_expected") {
-                return ModelPlan(route: route, model: .gemini(deep), manualOfflineFallback: true, instructionsID: "cloud-system.v1")
+                return ModelPlan(route: route, model: .gemini(deep), manualOfflineFallback: true, instructionsID: "cloud-system.v2")
             }
             return ModelPlan(
                 route: route, model: .hybrid(primary: .gemini(deep), secondary: .system(permissiveGuardrails: false)),
-                manualOfflineFallback: false, instructionsID: "cloud-system.v1")
+                manualOfflineFallback: false, instructionsID: "cloud-system.v2")
         case .cloudOnly:
-            return ModelPlan(route: route, model: .gemini(deep), manualOfflineFallback: false, instructionsID: "cloud-system.v1")
+            return ModelPlan(route: route, model: .gemini(deep), manualOfflineFallback: false, instructionsID: "cloud-system.v2")
         }
     }
 }

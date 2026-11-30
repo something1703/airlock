@@ -167,4 +167,24 @@ import Testing
         #expect(!FoldedSearch.contains("Raj Patel", in: "Raj Patelson"))
         #expect(FoldedSearch.ranges(of: "  ", in: "a  b").isEmpty)
     }
+
+    /// A needle starting outside the BMP that fails the boundary check terminates (it hung the reference engine once).
+    @Test func needleStartingOutsideTheBMP() {
+        #expect(FoldedSearch.ranges(of: "𠮷田", in: "𠮷田さん").isEmpty)
+        #expect(FoldedSearch.ranges(of: "𠮷田", in: "𠮷田 さん") == [TextSpan(start: 0, end: 3)])
+        #expect(FoldedSearch.ranges(of: "𠮷", in: "𠮷𠮷 𠮷") == [TextSpan(start: 5, end: 7)])
+    }
+
+    /// A haystack folded once gives the same hits as folding it per search, in both case modes.
+    @Test func prefoldedMatchesPlainSearch() {
+        let hay = "Will will meet José García and 𝒜𝒷 at RAJ\n PATEL's, not Rajesh."
+        let pre = FoldedSearch.Prefolded(hay)
+        for needle in ["Will", "will", "Jose Garcia", "Raj Patel", "Raj", "𝒜𝒷", "nobody", ""] {
+            for sensitive in [false, true] {
+                #expect(
+                    FoldedSearch.ranges(of: needle, in: hay, caseSensitive: sensitive, prefolded: pre)
+                        == FoldedSearch.ranges(of: needle, in: hay, caseSensitive: sensitive), "\(needle) \(sensitive)")
+            }
+        }
+    }
 }

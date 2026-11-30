@@ -110,3 +110,26 @@ func makeChain(_ n: Int) -> [Receipt] {
         #expect(sha256Hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     }
 }
+
+@Suite struct LedgerStatsTests {
+    static func receipt(_ seq: Int, sha: String, counts: [String: Int], prev: String) -> Receipt {
+        HashChain.sealed(
+            Receipt(
+                id: "rcpt_\(seq)", seq: seq, createdAt: "2026-11-2\(seq)T10:00:00Z", threadId: "t", route: .cloudOnly, modelVersion: "gemini",
+                outboundSha256: sha, outboundChars: 10, counts: counts, gate: .init(passed: true, checks: ["G1"]), armor: .notConfigured,
+                latencyMs: [:], prevHash: prev))
+    }
+
+    /// UX-11: the same sealed text sent again ("what could Gemini guess?") is another request, not more details.
+    @Test func detailsAreCountedOncePerDistinctOutboundText() async {
+        let counts = ["person": 2, "org": 1, "generalised": 1, "bucketed": 4]
+        let a = Self.receipt(1, sha: sha256Hex("a"), counts: counts, prev: HashChain.genesis)
+        let again = Self.receipt(2, sha: sha256Hex("a"), counts: counts, prev: a.hash)
+        let b = Self.receipt(3, sha: sha256Hex("b"), counts: ["person": 1], prev: again.hash)
+        let stats = await ReceiptLedger(receipts: [a, again, b]).stats(since: Date(timeIntervalSince1970: 0))
+        #expect(stats.requests == 3 && stats.cloudAnswers == 3)
+        #expect(stats.byCategory == ["person": 3, "org": 1])
+        #expect(stats.generalised == 1)
+        #expect(stats.sealedDetails == 5)
+    }
+}

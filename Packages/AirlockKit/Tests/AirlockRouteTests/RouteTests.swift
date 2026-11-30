@@ -160,7 +160,8 @@ func sealedMessage(_ text: String = "Hi [[PERSON_1]], the heater is still broken
         #expect(receipts[0].createdAt.hasSuffix("Z") && receipts[0].createdAt.count == 20)
         let stats = await ledger.stats(since: .distantPast)
         #expect(stats.requests == 5 && stats.cloudAnswers == 5 && stats.onDeviceAnswers == 1)
-        #expect(stats.byCategory["person"] == 10 && stats.sealedDetails == 10)
+        // The same sealed text five times: five requests, its details counted once (UX-11).
+        #expect(stats.byCategory["person"] == 2 && stats.sealedDetails == 2)
     }
 }
 

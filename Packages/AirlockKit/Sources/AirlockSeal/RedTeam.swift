@@ -32,9 +32,9 @@ public struct Risk: Sendable, Hashable, Identifiable {
 
 public struct RedTeamResult: Sendable {
     public let risks: [Risk]
-    /// Risks whose suggestion was applied (Strict auto-apply).
+    /// Risks whose suggestion was applied (auto-apply: Balanced and Strict).
     public let applied: [Risk]
-    /// Rewritten in Strict; unchanged otherwise.
+    /// Rewritten when suggestions were applied; unchanged otherwise.
     public let draft: SealDraft
     public let rounds: Int
     /// Apple's model couldn't run the check (unavailable, refused, or unparseable) — forces review.
@@ -50,9 +50,11 @@ public struct RedTeamResult: Sendable {
 /// - A suggestion is offered only if it passes `Generaliser.validate` (no entity terms, no pattern
 ///   hits, ≤ 8 words) **and** keeps exactly the evidence's placeholders — never dropping or inventing one.
 /// - `apply` is deterministic, skips evidence it can't find, and is idempotent.
-/// - At most `maxRisksPerRound` (6) risks per round and `maxRounds` (≤ 2) rounds.
+/// - At most `maxRisksPerRound` (3) risks per round and `maxRounds` (≤ 2) rounds.
+/// - Noise is dropped before it becomes a card (FX-07): generic guesses, one ordinary word, and evidence that
+///   is mostly text Airlock already made less specific.
 public struct RedTeam: Sendable {
-    public static let maxRisksPerRound = 6
+    public static let maxRisksPerRound = 3
 
     public let phone: any PhoneOnlyEngine
     public let prompts: PromptLibrary
@@ -77,7 +79,9 @@ public struct RedTeam: Sendable {
             guard let guesses = await attack(current) else {
                 return RedTeamResult(risks: all, applied: applied, draft: current, rounds: rounds, unavailable: true)
             }
-            let risky = Self.filter(guesses, in: current.text)
+            let softened = current.replacements.filter { $0.kind == .generalised || $0.kind == .bucketed || $0.kind == .redteam }
+                .map(\.sealedSpan)
+            let risky = Self.filter(guesses, in: current.text, softened: softened)
             if risky.isEmpty { break }
             var risks: [Risk] = []
             for (i, g) in risky.enumerated() {
@@ -122,18 +126,41 @@ public struct RedTeam: Sendable {
         }
     }
 
-    /// Keeps medium+ guesses whose evidence really is in the draft (as written there), max 6.
-    static func filter(_ guesses: [Guess], in text: String) -> [Guess] {
+    /// Keeps medium+ guesses whose evidence really is in the draft (as written there), max 3. Dropped as noise (FX-07):
+    /// a generic guess ("is a team member"); evidence that is one ordinary word (lower-case, or the capitalised first
+    /// word of a sentence); evidence that is mostly text Airlock already made less specific (`softened` spans).
+    static func filter(_ guesses: [Guess], in text: String, softened: [TextSpan] = []) -> [Guess] {
         var seen: Set<String> = []
-        let kept = guesses.compactMap { g -> Guess? in
-            guard g.confidence >= .medium else { return nil }
-            let stripped = maskTokens(g.evidence).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-            guard !stripped.isEmpty else { return nil }
-            guard let asWritten = locate(g.evidence, in: text).first.flatMap({ text.substring(utf16: $0) }) else { return nil }
-            guard seen.insert(asWritten).inserted else { return nil }
-            return Guess(attribute: g.attribute, guess: g.guess, evidence: asWritten, confidence: g.confidence)
+        let ns = text as NSString
+        var kept: [Guess] = []
+        for g in guesses {
+            guard g.confidence >= .medium else { continue }
+            guard maskTokens(g.evidence).unicodeScalars.contains(where: { !JSText.isWhitespace($0) && !JSText.isPunctuation($0) }) else { continue }
+            if isGeneric(g.guess) { continue }
+            guard let span = locate(g.evidence, in: text).first, let asWritten = text.substring(utf16: span) else { continue }
+            let words = JSText.splitOnWhitespace(maskTokens(asWritten))
+            if words.count == 1, tokens(in: asWritten).isEmpty, let word = words.first, word.unicodeScalars.allSatisfy(JSText.isLetter) {
+                // JavaScript `trimEnd()` first, so a line break before the word never counts on its own.
+                var end = span.start
+                while end > 0, JSText.isWhitespace(ns.character(at: end - 1)) { end -= 1 }
+                let sentenceStart = end == 0 || [0x2E, 0x21, 0x3F, 0x0A, 0x3A].contains(ns.character(at: end - 1))
+                if word == word.lowercased() || sentenceStart { continue }
+            }
+            let covered = softened.reduce(0) { $0 + max(0, min($1.end, span.end) - max($1.start, span.start)) }
+            if covered * 2 > span.length { continue }
+            guard seen.insert(asWritten).inserted else { continue }
+            kept.append(Guess(attribute: g.attribute, guess: g.guess, evidence: asWritten, confidence: g.confidence))
         }
-        return Array(kept.sorted { $0.confidence > $1.confidence }.prefix(maxRisksPerRound))
+        // Stable, like JavaScript's sort: equal confidences keep the model's order.
+        let ordered = kept.enumerated().sorted { $0.element.confidence != $1.element.confidence ? $0.element.confidence > $1.element.confidence : $0.offset < $1.offset }
+        return Array(ordered.map(\.element).prefix(maxRisksPerRound))
+    }
+
+    /// A guess that says nothing about a particular person — not worth a warning (FX-07).
+    static func isGeneric(_ guess: String) -> Bool {
+        guard let re = box.generic else { return false }
+        let g = JSText.trim(guess)
+        return re.firstMatch(in: g, options: [.anchored], range: NSRange(location: 0, length: (g as NSString).length)) != nil
     }
 
     // MARK: - Suggest
@@ -220,6 +247,12 @@ public struct RedTeam: Sendable {
 
     private final class Box: @unchecked Sendable {
         let token = try? NSRegularExpression(pattern: #"\[\[[A-Z]+_(?:[0-9]+|ME)\]\]"#)
+        /// The reference engine's `GENERIC_GUESS`. Its closing `\b` is JavaScript's (ASCII word characters, plus the two
+        /// that case-fold to them), written out because ICU's `\b` also counts accented letters as part of the word.
+        let generic = try? NSRegularExpression(
+            pattern:
+                #"^(?:(?:is|are|was) )?(?:an? |the )?(?:team member|member of a team|employee|worker|person|adult|human|someone|writer|user|customer|tenant|works? (?:for|at|in) (?:an? |the )?(?:company|business|organi[sz]ation|team|office|job))(?![A-Za-z0-9_\u017F\u212A])"#,
+            options: [.caseInsensitive])
     }
     private static let box = Box()
 

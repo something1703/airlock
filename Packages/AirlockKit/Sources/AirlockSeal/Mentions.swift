@@ -68,10 +68,8 @@ enum Mentions {
         return out
     }
 
-    /// Lower-cased letters and digits only, with the original UTF-16 offset each kept code point came from.
-    ///
-    /// `at` has one entry per kept code point while `text` is UTF-16, exactly as in the reference engine; the
-    /// two only differ for letters outside the BMP, where `respelledRanges` drops a hit it cannot place.
+    /// Lower-cased letters and digits only, with the original UTF-16 offset each kept UTF-16 unit came from
+    /// (one entry per unit, so `text` and `at` stay aligned for letters outside the BMP).
     private static func squeeze(_ s: String) -> (text: [UInt16], at: [Int]) {
         var text: [UInt16] = []
         var at: [Int] = []
@@ -85,8 +83,10 @@ enum Mentions {
                     folded = String(scalar).decomposedStringWithCompatibilityMapping.lowercased()
                 }
                 for u in folded.unicodeScalars where JSText.isAlphanumeric(u) {
-                    text.append(contentsOf: u.utf16)
-                    at.append(off)
+                    for unit in u.utf16 {
+                        text.append(unit)
+                        at.append(off)
+                    }
                 }
             }
             off += scalar.utf16.count
@@ -132,10 +132,8 @@ enum Mentions {
             while from + needle.count <= hay.text.count {
                 guard let i = firstIndex(of: needle, in: hay.text, from: from) else { break }
                 from = i + 1
-                let lastIndex = i + needle.count - 1
-                guard i < hay.at.count, lastIndex < hay.at.count else { continue }
                 let start = hay.at[i]
-                let last = hay.at[lastIndex]
+                let last = hay.at[i + needle.count - 1]
                 let pair = UTF16.isLeadSurrogate(units[last]) && last + 1 < units.count && UTF16.isTrailSurrogate(units[last + 1])
                 let end = last + (pair ? 2 : 1)
                 if start > 0, alphanumeric(at: start - 1) { continue }

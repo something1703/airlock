@@ -17,7 +17,7 @@ struct FirebaseToolEngine: ToolCapableEngine {
         let instructions: String
         let turn: String
         do {
-            instructions = try engines.prompts.template("cloud-system.v1") + "\n\n" + engines.prompts.template("tools-addendum.v1")
+            instructions = try engines.prompts.template("cloud-system.v2") + "\n\n" + engines.prompts.template("tools-addendum.v1")
             turn = try engines.prompts.cloudUserTurn(sealed, task: task, history: nil)
         } catch {
             throw .other(code: "prompt")
@@ -113,7 +113,7 @@ struct FirebaseSearchEngine: SearchGroundedEngine {
         let instructions: String
         let turn: String
         do {
-            instructions = try engines.prompts.template("cloud-system.v1")
+            instructions = try engines.prompts.template("cloud-system.v2")
             turn = try engines.prompts.cloudUserTurn(sealed, task: task, history: nil)
         } catch {
             throw .other(code: "prompt")
